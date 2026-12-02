@@ -3,8 +3,9 @@
 // readWorldFile/writeWorldFile). A world on this phone only is saved as one, and any world file
 // opens as a world on this phone.
 import { OwWorldFileError, readWorldFile, SPATIAL_TYPES, writeWorldFile, type OwElement, type OwWorldFileEntry } from '@onlyworlds/sdk';
+import { elementFileName, elementFileNameFullId, elementIdFault, fileNameFault, foldName } from '@onlyworlds/sdk/folder';
 import * as db from './db';
-import { isType } from './schema';
+import { aTypeName, isType, typeName } from './schema';
 import { clockFrom } from './time';
 import { BUILD_ID } from './app-state';
 import { fromWire } from './knownof';
@@ -60,11 +61,45 @@ function byCodePoint(a: string, b: string): number {
   return a.length < b.length ? -1 : a.length > b.length ? 1 : 0;
 }
 
-function fileName(id: string, name: string | undefined, used: Set<string>): string {
-  const slug = slugify(name ?? '');
-  if (!slug) return `${id}.json`;
-  const short = `${slug}--${id.slice(-8)}.json`;
-  return used.has(short.toLowerCase()) ? `${slug}--${id}.json` : short;
+/**
+ * The folder format's file name for an element (folder spec §3.2, the SDK's own rule): the short name, or
+ * the long one when the short is taken in its type folder, compared as the format compares names.
+ */
+function fileName(id: string, name: string | undefined, used: { has(folded: string): boolean }): string {
+  const short = elementFileName(id, name ?? null);
+  return used.has(foldName(short)) ? elementFileNameFullId(id, name ?? null) : short;
+}
+
+/**
+ * A copy the world file cannot hold, said in Lantern's words. Its own class: the line can hold a person's
+ * names, so it is shown as it is and never read by the error text's classifier.
+ */
+export class CopyRefused extends Error {}
+
+/** "the character "Ada"", or "a character with no name", in the world's own words for its types. */
+function whoLine(type: string, name: string | undefined, names: unknown): string {
+  return name?.trim() ? `the ${typeName(type, { names })} "${name.trim()}"` : `${aTypeName(type, { names })} with no name`;
+}
+
+/**
+ * Said when an element's id cannot name a file (empty, a path separator, a colon, a control character, half of
+ * a surrogate pair: the SDK's `elementIdFault`). The format has no file for it, so no copy is made.
+ */
+export function unnamableLine(type: string, name: string | undefined, names?: unknown): string {
+  return `Lantern cannot save a copy of this world: ${whoLine(type, name, names)} has an id no file can be named after. Nothing was saved.`;
+}
+
+/** Said when two ids of one type differ only in capitals: one file name on a disk that ignores case. */
+export function caseTwinLine(type: string, a: { id: string; name?: string }, b: { id: string; name?: string }, names?: unknown): string {
+  return `Lantern cannot save a copy of this world: ${whoLine(type, a.name, names)} and ${whoLine(type, b.name, names)} have ids too alike to name two files ("${a.id}" and "${b.id}"): a disk that ignores capitals would keep one file for both. Nothing was saved.`;
+}
+
+/** The world file's top folder: the name's slug and the id's first eight code points, or the slug alone when they cannot name a folder. */
+function topName(rec: db.WorldRecord): string {
+  const slug = slugify(rec.name) || 'world';
+  const withId = `${slug}-${[...rec.id].slice(0, 8).join('')}`;
+  if (!/[/\\]/.test(withId) && !fileNameFault(withId)) return withId;
+  return fileNameFault(slug) ? 'world' : slug;
 }
 
 /** The producer line of a world born on this phone (folder spec §4.2: `bare`, a world born empty in a tool). */
@@ -143,19 +178,29 @@ export function toWorldFile(
   if (rec.names !== undefined) world.x_names = rec.names;
   if (rec.producer) world.producer = rec.producer;
   const files: OwWorldFileEntry[] = [{ path: 'world.json', data: enc.encode(JSON.stringify(world, null, 2) + '\n') }];
-  const used = new Map<string, Set<string>>();
+  const used = new Map<string, Map<string, { id: string; name?: string }>>();
   for (const el of [...elements].sort((a, b) => byCodePoint(a.id, b.id))) {
     const { type, ...body } = el;
-    const dir = used.get(type) ?? new Set<string>();
+    if (elementIdFault(el.id)) throw new CopyRefused(unnamableLine(type, el.name, rec.names));
+    const dir = used.get(type) ?? new Map<string, { id: string; name?: string }>();
     used.set(type, dir);
     const fn = fileName(el.id, el.name, dir);
-    dir.add(fn.toLowerCase());
+    // Two ids that differ only in capitals reach the long name and still fold to one (the format's case rule).
+    const twin = dir.get(foldName(fn));
+    if (twin) throw new CopyRefused(caseTwinLine(type, twin, el, rec.names));
+    dir.set(foldName(fn), { id: el.id, name: el.name });
     files.push({ path: `${folderOf(type)}/${type}/${fn}`, data: enc.encode(JSON.stringify(body, null, 2) + '\n') });
   }
   // As they came, byte for byte (rule 6, OW-9); the writer leaves private records out unless asked.
   for (const f of kept) files.push({ path: f.path, data: f.data });
-  const top = `${slugify(rec.name) || 'world'}-${rec.id.slice(0, 8)}`;
-  return { bytes: writeWorldFile(files, top, { includePrivateRecords }), name: `${top}.zip` };
+  const top = topName(rec);
+  try {
+    return { bytes: writeWorldFile(files, top, { includePrivateRecords }), name: `${top}.zip` };
+  } catch (e) {
+    // Any other refusal of the writer's: its own words, kept away from the error text's classifier (a path holds names).
+    if (e instanceof OwWorldFileError) throw new CopyRefused(`Lantern cannot save a copy of this world: ${e.message} Nothing was saved.`);
+    throw e;
+  }
 }
 
 /** Hand the file to the phone: the share sheet where there is one (Save to Files), else a download. */

@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readWorldFile, writeWorldFile, type OwElement } from '@onlyworlds/sdk';
 import { zipSync, strToU8 } from 'fflate';
-import { lanternProducer, NAME_CASE, openWorldFile, slugify, toWorldFile, worldCopy, WORLD_FAULT } from '../src/worldfile';
+import { lanternProducer, NAME_CASE, openWorldFile, slugify, toWorldFile, CopyRefused, worldCopy, WORLD_FAULT } from '../src/worldfile';
 import * as db from '../src/db';
 
 // The standard's own pair for private records (schema-dist fixtures/owworld, OW-8, serial 49):
@@ -276,5 +276,69 @@ describe('two same-named elements in a world file (serial 123 point 4)', () => {
       const short = readWorldFile(toWorldFile(rec, order).bytes).files.find((f) => f.path.endsWith('ada--0000abcd.json'))!;
       expect(JSON.parse(new TextDecoder().decode(short.data)).id).toBe('B0000000-0000-4000-8000-00000000abcd');
     }
+  });
+});
+
+describe("an id no file can be named after (folder spec 3.2, SDK 4.227.1's elementIdFault)", () => {
+  const rec = { id: 'w0000000-0000-4000-8000-0000000000d1', name: 'Odd ids', kind: 'local', addedAt: '' } as db.WorldRecord;
+  const ok = { id: 'c0000000-0000-4000-8000-000000000001', type: 'character', name: 'Ada' } as OwElement;
+  it('refuses the copy in words that name the element, before any file is made', () => {
+    for (const [id, name, who] of [
+      ['abc' + String.fromCharCode(0xd800) + 'def', 'Spy Network', 'the location "Spy Network"'],
+      ['a:b', '', 'a location with no name'],
+      ['a/b', 'Gate', 'the location "Gate"'],
+    ]) {
+      const odd = { id, type: 'location', name } as OwElement;
+      let thrown: unknown;
+      try { worldCopy(rec, [ok, odd], []); } catch (e) { thrown = e; }
+      expect(thrown).toBeInstanceOf(CopyRefused);
+      expect((thrown as Error).message).toBe(`Lantern cannot save a copy of this world: ${who} has an id no file can be named after. Nothing was saved.`);
+    }
+  });
+  it('a world file holding such an id opens, and its copy is then refused in words', async () => {
+    const odd = 'abc' + String.fromCharCode(0xd800) + 'def';
+    const enc = new TextEncoder();
+    const bytes = zipSync({
+      'odd-world/world.json': enc.encode(JSON.stringify({ id: 'w0000000-0000-4000-8000-0000000000d2', name: 'Odd file' })),
+      'odd-world/elements/character/odd.json': enc.encode(JSON.stringify({ id: odd, name: 'Odd' })),
+      'odd-world/elements/character/ada.json': enc.encode(JSON.stringify({ id: 'c0000000-0000-4000-8000-0000000000d3', name: 'Ada' })),
+    });
+    const id = await openWorldFile(bytes);
+    const els = await db.allElements(id);
+    expect(els.map((e) => e.name).sort()).toEqual(['Ada', 'Odd']);
+    const world = (await db.getWorldRecord(id))!;
+    expect(() => worldCopy(world, els, [])).toThrow('Lantern cannot save a copy of this world: the character "Odd" has an id no file can be named after. Nothing was saved.');
+  });
+  it("an article from the word: an event with no name", () => {
+    expect(() => worldCopy(rec, [{ id: 'a:b', type: 'event', name: '' } as OwElement], [])).toThrow('Lantern cannot save a copy of this world: an event with no name has an id no file can be named after. Nothing was saved.');
+  });
+  it('two ids that differ only in capitals are refused in words that name both, a name holding "network" included', () => {
+    const els = [
+      { id: 'Char_001', type: 'character', name: 'Network Bob' },
+      { id: 'char_001', type: 'character', name: 'Network Bob' },
+    ] as OwElement[];
+    let thrown: unknown;
+    try { worldCopy(rec, els, []); } catch (e) { thrown = e; }
+    expect(thrown).toBeInstanceOf(CopyRefused);
+    expect((thrown as Error).message).toBe('Lantern cannot save a copy of this world: the character "Network Bob" and the character "Network Bob" have ids too alike to name two files ("Char_001" and "char_001"): a disk that ignores capitals would keep one file for both. Nothing was saved.');
+  });
+  it("a world id cut by whole code points names the file; one that cannot name a folder leaves the slug alone", () => {
+    const pair = String.fromCodePoint(0x1f600);
+    const made = toWorldFile({ id: 'abcdefg' + pair + '-0000', name: 'Network of Spies', kind: 'local', addedAt: '' } as db.WorldRecord, [ok]);
+    expect(made.name).toBe(`network-of-spies-abcdefg${pair}.zip`);
+    expect(readWorldFile(made.bytes).files.map((f) => f.path)).toContain('elements/character/ada--00000001.json');
+    const colon = toWorldFile({ id: 'ab:cd-0000', name: 'Colon', kind: 'local', addedAt: '' } as db.WorldRecord, [ok]);
+    expect(colon.name).toBe('colon.zip');
+    expect(toWorldFile({ id: 'ab/cdefg-1234', name: 'Slash', kind: 'local', addedAt: '' } as db.WorldRecord, [ok]).name).toBe('slash.zip');
+    expect(toWorldFile({ id: 'ab:cd-0000', name: 'Con', kind: 'local', addedAt: '' } as db.WorldRecord, [ok]).name).toBe('world.zip');
+  });
+  it("names a file by whole code points: an id whose last eight units split a pair keeps the pair", () => {
+    const id = 'x' + String.fromCodePoint(0x1f600) + 'abcdefg';
+    const paths = readWorldFile(toWorldFile(rec, [{ id, type: 'character', name: 'Ada' } as OwElement]).bytes).files.map((f) => f.path);
+    expect(paths).toContain(`elements/character/ada--${String.fromCodePoint(0x1f600)}abcdefg.json`);
+  });
+  it('a world of ordinary ids names its files as before', () => {
+    const paths = readWorldFile(toWorldFile(rec, [ok, { id: 'c0000000-0000-4000-8000-000000000002', type: 'character', name: 'Ada' } as OwElement]).bytes).files.map((f) => f.path).sort();
+    expect(paths).toEqual(['elements/character/ada--00000001.json', 'elements/character/ada--00000002.json', 'world.json']);
   });
 });

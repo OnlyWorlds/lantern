@@ -24,7 +24,7 @@ import { setPin } from '../pin';
 import { afterSignInHash } from '../opendoor';
 import { SIGNUP_URL } from '../invite';
 import { uuid7 } from '../uuid7';
-import { lanternProducer, openWorldFile, saveFile, worldCopy, type CopyQuestion } from '../worldfile';
+import { lanternProducer, openWorldFile, saveFile, CopyRefused, worldCopy, type CopyQuestion } from '../worldfile';
 import { OnlineSaid, PinNeeded, StartOverOffered, isPutting, putOnline, startOver } from '../online';
 import { errorText, go, sheet, toast, topbar } from '../ui';
 import { beginOnlyWorldsSignIn, canSignInWithOnlyWorlds, takeSignInNotice } from '../signin';
@@ -401,7 +401,8 @@ function saveCopyButton(rec: db.WorldRecord): HTMLElement {
       if (made.question) privateRecordsSheet(made.question, made.bytes && { bytes: made.bytes, name: made.name }, () => worldCopy(rec, elements, kept, true), rec.id);
       else if (made.bytes) await handOver(rec.id, made.bytes, made.name);
     } catch (e) {
-      if ((e as Error).name !== 'AbortError') toast(errorText(e));
+      if (e instanceof CopyRefused) toast(e.message);
+      else if ((e as Error).name !== 'AbortError') toast(errorText(e));
     } finally {
       b.disabled = false;
     }
