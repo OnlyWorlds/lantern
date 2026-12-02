@@ -15,8 +15,9 @@
 /index.html
   Cache-Control: no-cache
 
-/assets/*
-  Cache-Control: public, max-age=31536000, immutable
+# No long cache on /assets/*: an edge that asked for a new build's script before the build was
+# up would keep the 404 page under that name as long as the rule said. Each asset is
+# revalidated by its ETag instead; the service worker keeps its own copies.
 
 # Sign in with OnlyWorlds returns here with a code in the address: never cached, never
 # sent on as a Referer (the inherited policy detached, as Atlas's; read on the preview).
