@@ -150,6 +150,14 @@ describe('a key made from the account', () => {
     expect((await rec()).apiKey).toBe(OLD);
   });
 
+  it('a sign-in keel took back signs the phone out and says so, the copy kept', async () => {
+    await db.kvSet('accountToken', 'ow_a_revoked');
+    await expect(renewWorldKey(await rec(), 'key_revoked')).rejects.toThrow(/^Your sign-in ended on OnlyWorlds, so this phone is signed out/);
+    expect(await db.kvGet('accountToken')).toBeUndefined();
+    expect(keel.mints).toEqual([]);
+    expect((await rec()).apiKey).toBe(OLD);
+  });
+
   it('signed out, nothing is made', async () => {
     await db.kvSet('accountToken', undefined);
     await expect(renewWorldKey(await rec(), 'key_revoked')).rejects.toThrow(/Sign in first/);

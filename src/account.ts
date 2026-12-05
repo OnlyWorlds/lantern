@@ -424,6 +424,22 @@ export async function upgradeMemberKey(rec: db.WorldRecord): Promise<void> {
 export async function renewWorldKey(rec: db.WorldRecord, cause: 'key_revoked' | 'key_unknown' | 'read_only_key' | null): Promise<{ readOnly: boolean }> {
   const token = await accountToken();
   if (!token) throw new Error('Sign in first, or put in a key from the world\'s page on onlyworlds.com.');
+  try {
+    return await renewWith(token, rec, cause);
+  } catch (e) {
+    // The account token itself refused (revoked on onlyworlds.com, or by signing out everywhere):
+    // the phone lets it go and says so, never keel's own sentence. The worlds and what waits stay.
+    if (e instanceof OwApiError && e.status === 401) {
+      await signOut();
+      throw new Error(SIGN_IN_ENDED);
+    }
+    throw e;
+  }
+}
+
+export const SIGN_IN_ENDED = 'Your sign-in ended on OnlyWorlds, so this phone is signed out. Sign in again, then make a new key. What waits here stays.';
+
+async function renewWith(token: string, rec: db.WorldRecord, cause: 'key_revoked' | 'key_unknown' | 'read_only_key' | null): Promise<{ readOnly: boolean }> {
   const listed = (await fetchAccountWorlds(token)).find((w) => w.id === rec.id);
   if (!listed) {
     throw new Error(cause === 'key_unknown'
