@@ -21,7 +21,7 @@ const { openWorld, forgetSession } = await import('../src/world');
 const { setPin } = await import('../src/pin');
 const db = await import('../src/db');
 const { planWrites, buildSlice } = await import('../src/sortplan');
-const { fixPlan, runWrites } = await import('../src/sortwrite');
+const { fixPlan, planElements, planProgress, runWrites } = await import('../src/sortwrite');
 
 type El = Record<string, unknown> & { id: string; type: string; change_seq: number };
 /** A keel that answers what these cases need: the feed, creates, If-Match patches (412 with the current copy), the PIN on writes. */
@@ -220,6 +220,27 @@ describe('the write run', () => {
     const old = { op: 'edit' as const, id: A, values: { name: 'Ada of Tharn' }, base: s.serverCopy(A) };
     await runWrites(s, { plan: [old], notes: [] }, () => {});
     expect(s.outbox.filter((r) => r.id === A).map((r) => r.seal)).toEqual(['S1', null]);
+  });
+});
+
+describe('the counts, by element', () => {
+  it('a plan split by seal is one element: written, removed elsewhere, and in progress', async () => {
+    keel.put({ id: A, type: 'character', name: 'Ada', description: 'Ada.' });
+    const s = await world(false);
+    await s.pull();
+    const make = { op: 'create' as const, key: 'm', type: 'location', values: { name: 'The Swoop' } };
+    const split = [make, { op: 'edit' as const, id: A, values: { description: 'x' }, seal: 'S1' }, { op: 'edit' as const, id: A, values: { name: 'y' }, seal: 'S2' }];
+    expect(planElements(split)).toBe(2);
+    expect(planProgress(split, [N], 0)).toEqual({ done: 0, total: 3 });
+    expect(planProgress(split, [N], 2)).toEqual({ done: 1, total: 3 });
+    expect(planProgress(split, [N], 3)).toEqual({ done: 2, total: 3 });
+    expect(planProgress(split, [N], 4)).toEqual({ done: 3, total: 3 });
+    // The element removed elsewhere before the run: one element, however many writes it had.
+    keel.els.delete(A);
+    keel.dels.push({ id: A, type: 'character', seq: ++keel.seq });
+    await s.pull();
+    const { gone } = await runWrites(s, { plan: fixPlan(split), notes: [] }, () => {});
+    expect(gone).toBe(1);
   });
 });
 

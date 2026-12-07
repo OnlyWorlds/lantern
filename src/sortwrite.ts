@@ -16,17 +16,33 @@ export interface WriteRun {
   step?: number;
 }
 
-/** Runs `k` from its step to the end, calling `save` after each step. Returns how many planned edits found their element gone. */
+/** The element a write is for: an edit's id, or each create its own. */
+const elementOf = (w: Write, i: number) => (w.op === 'create' ? `create:${w.id ?? i}` : w.id);
+
+/** How many elements the plan writes (one element's writes split by seal count once). */
+export function planElements(plan: Write[]): number {
+  return new Set(plan.map(elementOf)).size;
+}
+
+/** The run's progress by element, the notes after: an element is done when its last write is. */
+export function planProgress(plan: Write[], notes: string[], step: number): { done: number; total: number } {
+  const last = new Map<string, number>();
+  plan.forEach((w, i) => last.set(elementOf(w, i), i));
+  const done = [...last.values()].filter((i) => i < step).length + Math.max(0, Math.min(step - plan.length, notes.length));
+  return { done, total: last.size + notes.length };
+}
+
+/** Runs `k` from its step to the end, calling `save` after each step. Returns how many planned elements were found gone. */
 export async function runWrites(s: WorldSession, k: WriteRun, save: () => void): Promise<{ gone: number }> {
   const steps = k.plan.length + k.notes.length;
-  let gone = 0;
+  const goneIds = new Set<string>();
   while ((k.step ?? 0) < steps) {
     const i = k.step ?? 0;
     if (i < k.plan.length) {
       const w = k.plan[i];
       if (w.op === 'create') await s.create(w.type, w.values, undefined, w.id && w.idempotencyKey ? { id: w.id, idempotencyKey: w.idempotencyKey } : undefined);
       // Removed elsewhere since the plan was fixed: nothing left to add to; the rest goes on.
-      else if (!s.get(w.id)) gone++;
+      else if (!s.get(w.id)) goneIds.add(w.id);
       // Judged against keel's copy when the plan was fixed, so a change made since is a conflict.
       // The seal read as the plan was fixed; a plan an older build kept has none, and sends none.
       else await s.edit(w.id, w.values, w.base ?? s.serverCopy(w.id), w.seal ?? null);
@@ -38,5 +54,5 @@ export async function runWrites(s: WorldSession, k: WriteRun, save: () => void):
     k.step = i + 1;
     save();
   }
-  return { gone };
+  return { gone: goneIds.size };
 }

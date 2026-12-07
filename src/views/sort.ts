@@ -12,7 +12,10 @@ import { fieldLabel, TYPES, typeColor, typeLabel } from '../schema';
 import { buildSlice, fitNotes, notesPayload, noteText, planWrites, sanitizeRows, tooLong, type SortRow, type Target, type Ticked, type Write } from '../sortplan';
 import { sortNotes, SortRefused, type Sorted } from '../sort';
 import { ownKeyRefusedLine, paidLine } from '../own-key';
-import { fixPlan, runWrites, type WriteRun } from '../sortwrite';
+import { fixPlan, planElements, planProgress, runWrites, type WriteRun } from '../sortwrite';
+
+/** The run's line, counted by element. */
+const progressLine = ({ done, total }: { done: number; total: number }) => `Writing what you ticked: ${Math.min(done, total)} of ${total} done.`;
 import { errorText, go, tabbar, toast, topbar, typeChip } from '../ui';
 import type { WorldSession } from '../world';
 import type { View } from './world';
@@ -441,7 +444,8 @@ export function sortView(s: WorldSession): View {
     try {
       await run;
       kept = null;
-      const done = plan.length - gone;
+      // By element: one element's writes split by seal are one change.
+      const done = planElements(plan) - gone;
       toast(
         (done ? `${plural(done, 'change')} written. ` : '') +
           (gone ? `${plural(gone, 'element')} had been removed elsewhere, so nothing was added to it. ` : '') +
@@ -510,7 +514,7 @@ export function sortView(s: WorldSession): View {
       kept.heldBack && (kept.heldBack.hidden || kept.heldBack.proposed)
         ? h('p', { class: 'muted small', style: 'margin:0', 'data-held-back': '' }, heldBackSortLine(kept.heldBack.hidden, kept.heldBack.proposed))
         : '',
-      started ? h('p', { class: 'muted small', style: 'margin:0', role: 'status' }, `Writing what you ticked: ${Math.min(kept.step ?? 0, (kept.plan?.length ?? 0) + kept.notes.length)} of ${(kept.plan?.length ?? 0) + kept.notes.length} done.`) : '',
+      started ? h('p', { class: 'muted small', style: 'margin:0', role: 'status' }, progressLine(planProgress(kept.plan ?? [], kept.notes, kept.step ?? 0))) : '',
       failed && !writing ? h('p', { class: 'error', role: 'alert', 'data-stopped': '' }, 'Writing stopped. Finish writing goes on from there; Stop here keeps what is written.') : '',
       ...rows.map(card),
       leftOut,
