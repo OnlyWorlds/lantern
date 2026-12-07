@@ -618,7 +618,7 @@ export async function shrink(seq: Seq, rule: string, opts: RunOpts = {}): Promis
   return cur;
 }
 
-// ---------- the gates' sequences as fixed cases ----------
+// ---------- fixed cases: each a sequence that once broke a rule, or the one a rule must keep ----------
 
 export const CASES: Record<string, Omit<Seq, 'seed'> & { seed?: number }> = {
   // Keep mine on a Pin's type after its target, hidden at the 412, is shown.
