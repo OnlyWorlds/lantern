@@ -34,8 +34,10 @@ const NOT_THE_WORLDS = new Set(['quota_exceeded', 'use_ceiling', 'use_in_flight'
 export interface SendWait {
   /** When sends may start again (ms since the epoch). */
   until: number;
-  /** keel's code for the wait (`rate_limited`: wrong PINs), when it named one. */
+  /** keel's code for the wait (`rate_limited`: wrong PINs, or too many keys from here), when it named one. */
   code?: string;
+  /** keel's `param` beside it: `API-Pin` for the PIN wall, `API-Key` for too many different keys from one address. */
+  param?: string;
 }
 
 /** Where a world's waits are kept: its own (a busy key), and its PIN holder's (the wrong-PIN lock). */
@@ -81,11 +83,11 @@ export async function readWait(scope: WaitScope, now = Date.now()): Promise<Send
 }
 
 /** Start a wait from keel's 429 in the place keel counts it, keeping a longer one already running there. */
-export async function holdSends(scope: WaitScope, e: { code?: string | null; retryAfter?: number | null }, now = Date.now()): Promise<SendWait> {
+export async function holdSends(scope: WaitScope, e: { code?: string | null; param?: string | null; retryAfter?: number | null }, now = Date.now()): Promise<SendWait> {
   const slot = e.code === 'rate_limited' ? scope.pin : scope.world;
   const until = now + waitSeconds(e.retryAfter) * 1000;
   const held = await readSlot(slot, now);
-  const w: SendWait = held && held.until >= until ? held : { until, ...(e.code ? { code: e.code } : {}) };
+  const w: SendWait = held && held.until >= until ? held : { until, ...(e.code ? { code: e.code } : {}), ...(e.param ? { param: e.param } : {}) };
   if (w !== held) await db.kvSet(kvKey(slot), w);
   // What holds the world now: this wait, or a later one in its other place.
   return (await readWait(scope, now)) ?? w;
@@ -100,14 +102,17 @@ export function fetchThatHolds(scope: WaitScope): typeof fetch {
     const res = await globalThis.fetch(input, init);
     if (res.status === 429) {
       let code: string | undefined;
+      let param: string | undefined;
       try {
-        code = ((await res.clone().json()) as { error?: { code?: string } } | null)?.error?.code;
+        const err = ((await res.clone().json()) as { error?: { code?: string; param?: string } } | null)?.error;
+        code = err?.code;
+        param = typeof err?.param === 'string' ? err.param : undefined;
       } catch {
         /* not keel's envelope: a wait all the same */
       }
       const header = res.headers.get('Retry-After');
       const retryAfter = header !== null && header.trim() !== '' && Number.isFinite(Number(header)) ? Number(header) : null;
-      if (!NOT_THE_WORLDS.has(code ?? '')) await holdSends(scope, { code, retryAfter });
+      if (!NOT_THE_WORLDS.has(code ?? '')) await holdSends(scope, { code, param, retryAfter });
     }
     return res;
   };
@@ -120,6 +125,7 @@ export function waitClock(w: SendWait): string {
 
 /** Why sends wait, in a sentence. */
 export function waitWhy(w: SendWait): string {
+  if (w.code === 'rate_limited' && w.param === 'API-Key') return 'OnlyWorlds is holding off after too many different world keys were tried from this network.';
   return w.code === 'rate_limited'
     ? 'OnlyWorlds is holding off after too many wrong PINs.'
     : 'OnlyWorlds asked this phone to wait before sending more.';

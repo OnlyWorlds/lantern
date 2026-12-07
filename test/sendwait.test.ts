@@ -105,6 +105,23 @@ describe('fetchThatHolds', () => {
     expect(waitText(w!)).toMatch(/^OnlyWorlds is holding off after too many wrong PINs\. Your changes wait on this phone and go by themselves at \S/);
   });
 
+  it("too many different keys from one address (keel's 429 with param API-Key) is said as that, never as wrong PINs", async () => {
+    const scope = world();
+    globalThis.fetch = answer(429, JSON.stringify({ error: { code: 'rate_limited', param: 'API-Key', message: 'Too many different keys from this address. Try again later.' } }), { 'Retry-After': '600' });
+    await fetchThatHolds(scope)('https://x.test/api/v2/bulk');
+    const w = await readWait(scope);
+    expect(w).toMatchObject({ code: 'rate_limited', param: 'API-Key' });
+    expect(waitText(w!)).toMatch(/^OnlyWorlds is holding off after too many different world keys were tried from this network\. /);
+    expect(waitText(w!)).not.toMatch(/PIN/);
+  });
+
+  it("the PIN wall named by its param (API-Pin) still says wrong PINs", async () => {
+    const scope = world();
+    globalThis.fetch = answer(429, JSON.stringify({ error: { code: 'rate_limited', param: 'API-Pin', message: 'Too many failed PIN attempts. Try again later.' } }), { 'Retry-After': '600' });
+    await fetchThatHolds(scope)('https://x.test/api/v2/bulk');
+    expect(waitText((await readWait(scope))!)).toMatch(/^OnlyWorlds is holding off after too many wrong PINs\. /);
+  });
+
   it("a day's allowance (a picture's quota, an AI use) is said where it was met: never a wait for sends", async () => {
     for (const code of ['quota_exceeded', 'use_ceiling', 'use_in_flight']) {
       const scope = world();

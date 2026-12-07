@@ -605,7 +605,7 @@ export async function openWithKey(apiKey: string, pin?: string): Promise<db.Worl
     // there is no world yet to keep it under.
     if (holdsSends(ex)) {
       const e = ex as OwApiError;
-      throw new Error(tryAfterText({ until: Date.now() + waitSeconds(e.retryAfter) * 1000, code: e.code ?? undefined }));
+      throw new Error(tryAfterText({ until: Date.now() + waitSeconds(e.retryAfter) * 1000, code: e.code ?? undefined, param: e.param ?? undefined }));
     }
     throw ex;
   }
