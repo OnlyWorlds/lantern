@@ -55,6 +55,7 @@ const EXPECTED: Record<string, string[]> = {
   'past-seal-holds': ["P-cap E1.abilities: A5 dropped from the list (left out, past the seal's 8)"],
   // The owner's text, changed after the plan was fixed, comes back as a card, never written over.
   'split-plan-owner-text': [],
+  'drawn-then-hidden': [],
   'pair-both-written-target-moved-mine': [],
   'pair-both-written-target-moved-theirs': [],
   'pair-both-moved-mine': [],
@@ -111,6 +112,10 @@ describe('the seal fuzzer: controls (each plant must be seen, or the instrument 
     for (const name of ['second-edit-after-unhide', 'held-redraw-chips', 'sheet-open-while-row-settles', 'row-before-promotion', 'pin-type-after-widen']) {
       expect(await planted(name, 'noseal'), name).toContain('P');
     }
+  });
+
+  it('P: a build that sends no seal drops an id the phone drew once, before it was hidden', async () => {
+    expect(await planted('drawn-then-hidden', 'noseal')).toContain('P');
   });
 
   it('Q: an edit that joins the oldest waiting row lands an older value last', async () => {

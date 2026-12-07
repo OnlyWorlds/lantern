@@ -142,8 +142,11 @@ export class SealKeel {
 
   /** intent n's draw: (field) -> the ids its copies left out, for P's class. */
   drawOf = new Map<string, Set<string>>();
-  intendDraw(n: number, f: string, leftOut: Set<string>): void {
+  /** intent n's draw: (field) -> the ids it showed (P reads "never drew" at the edit's own draw). */
+  drawnAt = new Map<string, Set<string>>();
+  intendDraw(n: number, f: string, leftOut: Set<string>, shown?: unknown): void {
     this.drawOf.set(`${n}|${f}`, leftOut);
+    if (shown !== undefined) this.drawnAt.set(`${n}|${f}`, new Set((Array.isArray(shown) ? shown : [shown]).filter((v): v is string => typeof v === 'string' && !!v)));
   }
 
   /** (el.field) -> every value the phone showed for the field (a sheet's open, a plan's fixing, a conflict card), with keel's stamp then (O). */
@@ -327,7 +330,12 @@ export class SealKeel {
     const id = old.id;
     const flag = (f: string, x: string, what: string) => {
       const k = SealKeel.key(id, f);
-      if (this.drawn.get(k)?.has(x)) return;
+      const sf = f in sent ? f : PAIR[old.type]?.[0] && PAIR[old.type][0] in sent ? PAIR[old.type][0] : f;
+      // "Never drew" is read at the draw of the edit that made the sent value, when the value names one
+      // edit (an id seen once, then hidden, is not seen by a later draw); else at any draw of the field.
+      const exact = this.intents.get(SealKeel.key(id, sf))?.get(JSON.stringify(sent[sf] ?? null));
+      const drawnHere = exact !== undefined && exact >= 0 ? this.drawnAt.get(`${exact}|${f}`) : undefined;
+      if (drawnHere ? drawnHere.has(x) : this.drawn.get(k)?.has(x)) return;
       if (this.ownerRemoved.has(`${k}|${x}`)) return;
       // Past SEAL_HOLDS keel's seal names only some of what its copy left out: an unnamed id is written
       // as before the seal, so its loss is keel's rule, never the phone's.
@@ -337,8 +345,7 @@ export class SealKeel {
       }
       // The seal's class: x was left out of a copy the phone held when it drew the value sent (its
       // edit's own draw when the sent value names one edit; else any draw of the field).
-      const sf = f in sent ? f : PAIR[old.type]?.[0] && PAIR[old.type][0] in sent ? PAIR[old.type][0] : f;
-      const n = this.firstIntent.get(`${SealKeel.key(id, sf)}|${JSON.stringify(sent[sf] ?? null)}`);
+      const n =this.firstIntent.get(`${SealKeel.key(id, sf)}|${JSON.stringify(sent[sf] ?? null)}`);
       const own = n !== undefined ? this.drawOf.get(`${n}|${f}`) : undefined;
       // An id the conflict screen showed before Keep mine dropped it is the person's choice over a copy
       // that never held it (Keep mine keeps only what the row's own copy left out): P-late.

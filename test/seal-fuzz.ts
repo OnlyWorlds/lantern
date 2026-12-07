@@ -190,6 +190,14 @@ interface Sheet {
   seal: string | null;
   /** The ids the phone's copies left out of the field as the sheet opened (P's class). */
   lo: Set<string>;
+  /** The link ids the sheet showed (a Pin's type sheet shows the pair's target). */
+  drew: unknown;
+}
+
+/** One draw's record for P: what the copies left out, and what was shown. */
+interface Draw {
+  lo: Set<string>;
+  drew: unknown;
 }
 
 function fmtRow(r: Row): string {
@@ -240,16 +248,16 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
 
   // Every edit() call is one of the person's acts, numbered in the order made (Q's intents).
   let intent = 0;
-  let drawCtx: Set<string> | null = null;
-  const planDraws = new Map<string, Set<string>>();
+  let drawCtx: Draw | null = null;
+  const planDraws = new Map<string, Draw>();
   const origEdit = s.edit.bind(s);
   s.edit = async (eid, values, base, seal, photo) => {
     const n = ++intent;
     for (const [f, v] of Object.entries(values)) {
       keel.intend(eid, f, v, n);
       const lf = f === 'element_type' ? 'element_id' : f;
-      const lo = drawCtx ?? planDraws.get(`${eid}.${lf}`);
-      if (lo) keel.intendDraw(n, lf, lo);
+      const d = drawCtx ?? planDraws.get(`${eid}.${lf}`);
+      if (d) keel.intendDraw(n, lf, d.lo, d.drew);
     }
     drawCtx = null;
     if (trace) log.push(`    edit#${n}(${eid}, ${JSON.stringify(values)}, seal=${seal ?? 'null'})`);
@@ -281,7 +289,8 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
     const el = s.get(eid) as Record<string, unknown> | undefined;
     if (!el) return null;
     const start = el[f];
-    const sh: Sheet = { id: eid, f, start, base: s.serverCopy(eid), seal: s.writeSeal(eid, f), lo: new Set() };
+    const drew = LINKS.has(f) ? start : f === 'element_type' ? el.element_id : undefined;
+    const sh: Sheet = { id: eid, f, start, base: s.serverCopy(eid), seal: s.writeSeal(eid, f), lo: new Set(), drew };
     if (LINKS.has(f)) keel.draw(eid, f, start);
     keel.showValue(eid, f, start);
     sh.lo = noteCopies(eid, f === 'element_type' ? 'element_id' : f);
@@ -318,7 +327,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
       value = text ?? `p${i}${st.bad ? ' BAD' : ''}`;
     }
     try {
-      drawCtx = sh.lo;
+      drawCtx = { lo: sh.lo, drew: sh.drew };
       await s.edit(sh.id, { [sh.f]: value }, sh.base, sh.seal);
     } catch (e) {
       if (trace) log.push(`    edit threw: ${(e as Error).message}`);
@@ -412,7 +421,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
           if (w.op !== 'edit') continue;
           for (const f of Object.keys(w.values)) {
             keel.showValue(w.id, f, s.get(w.id)?.[f]);
-            if (LINKS.has(f)) keel.draw(w.id, f, s.get(w.id)?.[f]), planDraws.set(`${w.id}.${f}`, noteCopies(w.id, f));
+            if (LINKS.has(f)) keel.draw(w.id, f, s.get(w.id)?.[f]), planDraws.set(`${w.id}.${f}`, { lo: noteCopies(w.id, f), drew: s.get(w.id)?.[f] });
           }
         }
         plan = { plan: fixPlan(planned.writes), notes: [], step: 0 };
@@ -703,6 +712,12 @@ export const CASES: Record<string, Omit<Seq, 'seed'> & { seed?: number }> = {
   'split-plan-owner-text': {
     hidden: [],
     steps: [{ k: 'pinOff' }, { k: 'edit', el: 'E1', f: 'abilities', add: 'A3' }, { k: 'owner', el: 'E1', f: 'name' }, { k: 'poll' }, { k: 'fix', rows: [{ el: 'E1', f: 'abilities', add: 'A4' }, { el: 'E1', f: 'description' }] }, { k: 'pinOn' }, { k: 'owner', el: 'E1', f: 'description' }, { k: 'run' }],
+  },
+  // An id the phone drew once, then hidden; a row drawn from the copy that left it out; unhidden before
+  // the send: the seal keeps it (a build that sends none drops it, an earlier draw notwithstanding).
+  'drawn-then-hidden': {
+    hidden: [],
+    steps: [{ k: 'edit', el: 'E1', f: 'abilities', add: 'A1' }, { k: 'hide', t: 'A2' }, { k: 'poll' }, { k: 'pinOff' }, { k: 'edit', el: 'E1', f: 'abilities', add: 'A3' }, { k: 'unhide', t: 'A2' }, { k: 'poll' }, { k: 'pinOn' }],
   },
   // A Pin's pair is one card row: the row writes both columns, keel moved only the target.
   'pair-both-written-target-moved-mine': {
