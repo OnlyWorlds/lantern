@@ -10,6 +10,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "fuzz:seal": "node test/seal-fuzz-long.mjs",
     "walk": "node walk/walk.mjs"
   },
   "dependencies": {

@@ -1,0 +1,134 @@
+// The seal fuzzer as a gate: the fixed cases, three controls that show the oracles still see a planted
+// fault, and a random run. The driver is test/seal-fuzz.ts, the fake keel test/seal-keel.ts.
+//
+// The random run's size: FUZZ_N sequences from seed FUZZ_SEED (default 1), each at most FUZZ_LEN
+// steps (default 32). `npm run fuzz:seal` runs 20,000 in chunks (test/seal-fuzz-long.mjs).
+// FUZZ_OUT: a JSON file for the counts and the failing seeds. FUZZ_TRACE=<seed or case name>: one
+// sequence, traced to FUZZ_LOG (or the console). PLANT=noseal|reorder|hostblind: the run with a fault.
+import { describe, expect, it } from 'vitest';
+import { appendFileSync, writeFileSync } from 'node:fs';
+import { CASES, genSeq, runSeq, setBuildBehind, shrink, type Plant, type Seq } from './seal-fuzz';
+import type { Violation } from './seal-keel';
+
+/** The rules a sound build never breaks; P-late and P-cap are counted, never failures. */
+const FAILS = new Set(['P', 'P-card', 'PK', 'Q', 'L']);
+
+/**
+ * Random seeds whose failure is named and accepted. 16156: Keep mine after the owner added a link
+ * hidden and unhid it while the conflict waited (the row's seal cannot name an id added after its
+ * copy). 3259: a field cleared from a sheet's older value lands on a base taken late, outside the seal.
+ */
+const ACCEPTED: Record<number, string> = {
+  16156: 'Keep mine after an unhide while the conflict waited',
+  3259: 'a clear sent on a base taken late',
+};
+
+/** The suite's own run: about 30 s on a laptop, beside the other files. */
+const DEFAULT_N = 1000;
+
+const lines = (vs: Violation[]) => [...new Set(vs.map((v) => `${v.rule} ${v.key}: ${v.what}`))].sort();
+const caseSeq = (name: string): Seq => ({ seed: 1, ...CASES[name] }) as Seq;
+
+/** What each fixed case ends with on this build: P-late and P-cap counted, the named give-up its P. */
+const EXPECTED: Record<string, string[]> = {
+  'pair-keep-mine-after-unhide': ['P-late P1.element_id: L3 pair broken: (location,L3) -> (character,L3)'],
+  // The named give-up: the row's seal cannot name L3, added hidden after its copy and shown since.
+  'seed-16156': ['P P1.element_id: L3 pair broken: (character,L3) -> (location,L3)', 'P-late P1.element_id: L3 pair broken: (location,L3) -> (character,L3)'],
+  'keep-mine-still-hidden': ['P-late E1.abilities: A5 dropped from the list'],
+  'second-edit-after-unhide': [],
+  'keep-mine-on-row-before-unhide': ['P-late E1.abilities: A5 dropped from the list'],
+  'host-fix-after-newer-copy': [],
+  'sheet-open-while-row-settles': [],
+  'plan-fixed-while-row-settles': [],
+  'mixed-write-ahead-of-later-row': [],
+  'stopped-fold-host-fix': [],
+  'held-redraw-chips': [],
+  'pin-type-after-widen': [],
+  'guarded-row-next-edit': [],
+  'guarded-fold-host-fix': [],
+  'field-no-row-holds': ['P-late E1.abilities: A4 dropped from the list'],
+  'keep-mine-with-later-row': [],
+  'keep-mine-after-unhide': ['P-late E1.abilities: A4 dropped from the list', 'P-late E1.abilities: A5 dropped from the list'],
+  'pair-type-over-moved-target': ['P-late P1.element_id: L2 pair broken: (location,L2) -> (character,L2)'],
+  'row-before-promotion': [],
+  'past-seal-holds': ["P-cap E1.abilities: A5 dropped from the list (left out, past the seal's 8)"],
+};
+
+setBuildBehind(false);
+
+describe('the seal fuzzer: fixed cases', () => {
+  for (const name of Object.keys(CASES)) {
+    it(name, async () => {
+      const { violations } = await runSeq(caseSeq(name));
+      expect(lines(violations)).toEqual(EXPECTED[name]);
+    });
+  }
+});
+
+/** Runs a fixed case with a fault planted; its findings' rules. */
+async function planted(name: string, plant: Plant): Promise<string[]> {
+  return [...new Set((await runSeq(caseSeq(name), { plant })).violations.map((v) => v.rule))];
+}
+
+describe('the seal fuzzer: controls (each plant must be seen, or the instrument is blind)', () => {
+  it('P: a build that sends no seal drops ids the phone never drew', async () => {
+    for (const name of ['second-edit-after-unhide', 'held-redraw-chips', 'guarded-row-next-edit', 'row-before-promotion', 'pin-type-after-widen']) {
+      expect(await planted(name, 'noseal'), name).toContain('P');
+    }
+  });
+
+  it('Q: an edit that joins the oldest waiting row lands an older value last', async () => {
+    expect(await planted('keep-mine-with-later-row', 'reorder')).toContain('Q');
+  });
+
+  it('L: a fix that never reaches its host-refused row', async () => {
+    expect(await planted('host-fix-after-newer-copy', 'hostblind')).toContain('L');
+    expect(await planted('stopped-fold-host-fix', 'hostblind')).toContain('L');
+  });
+});
+
+describe('the seal fuzzer: random sequences', () => {
+  it('no failure past the named ones', async () => {
+    const n = Number(process.env.FUZZ_N ?? DEFAULT_N);
+    const seed0 = Number(process.env.FUZZ_SEED ?? 1);
+    const maxLen = Number(process.env.FUZZ_LEN ?? 32);
+    const plant = process.env.PLANT as Plant | undefined;
+    const log = process.env.FUZZ_LOG;
+    const say = (s: string) => (log ? appendFileSync(log, s + '\n') : console.log(s));
+    const traced = process.env.FUZZ_TRACE;
+    if (traced) {
+      const seq = traced in CASES ? caseSeq(traced) : genSeq(Number(traced), maxLen);
+      const { violations, log: trace } = await runSeq(seq, { trace: true, plant });
+      say(trace.join('\n'));
+      say(lines(violations).join('\n'));
+      return;
+    }
+    const counts: Record<string, number> = {};
+    const seeds: Record<string, number[]> = {};
+    const t0 = Date.now();
+    for (let k = 0; k < n; k++) {
+      const seq = genSeq(seed0 + k, maxLen);
+      let violations: Violation[];
+      try {
+        violations = (await runSeq(seq, { plant })).violations;
+      } catch (e) {
+        violations = [{ rule: 'L', key: 'crash', what: String((e as Error)?.stack ?? e).slice(0, 300) }];
+      }
+      for (const rule of new Set(violations.map((v) => v.rule))) {
+        counts[rule] = (counts[rule] ?? 0) + 1;
+        (seeds[rule] ??= []).push(seq.seed);
+      }
+    }
+    const failing = Object.fromEntries(Object.entries(seeds).filter(([rule]) => FAILS.has(rule)).map(([rule, xs]) => [rule, xs.filter((x) => !(x in ACCEPTED))]).filter(([, xs]) => xs.length));
+    const out = { n, seed0, maxLen, plant: plant ?? null, ms: Date.now() - t0, counts, seeds: Object.fromEntries(Object.entries(seeds).map(([r, xs]) => [r, xs.slice(0, 200)])), failing };
+    if (process.env.FUZZ_OUT) writeFileSync(process.env.FUZZ_OUT, JSON.stringify(out, null, 1));
+    // A failure is shown shrunk and traced, its first seed per rule.
+    const shown: string[] = [];
+    for (const [rule, xs] of Object.entries(failing) as [string, number[]][]) {
+      const small = await shrink(genSeq(xs[0], maxLen), rule, { plant });
+      const { violations, log: trace } = await runSeq(small, { trace: true, plant });
+      shown.push(`==== ${rule}, seed ${xs[0]} shrunk to ${small.steps.length} steps, hidden ${JSON.stringify(small.hidden)}`, ...trace, ...lines(violations));
+    }
+    expect(failing, shown.join('\n')).toEqual({});
+  }, 0);
+});
