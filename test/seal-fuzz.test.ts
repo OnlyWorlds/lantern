@@ -14,14 +14,25 @@ import { SealKeel, type Violation } from './seal-keel';
 const FAILS = new Set(['P', 'P-card', 'PK', 'Q', 'L', 'O']);
 
 /**
- * Random seeds whose failure is named and accepted. 16156: Keep mine after the owner added a link
- * hidden and unhid it while the conflict waited (the row's seal cannot name an id added after its
- * copy). 3259: a field cleared from a sheet's older value lands on a base taken late, outside the seal.
+ * Random seeds whose failure is named and accepted, each for its rules only. 16156: Keep mine after
+ * the owner added a link hidden and unhid it while the conflict waited (the row's seal cannot name an
+ * id added after its copy). 3259: a field cleared from a sheet's older value lands on a base taken late,
+ * outside the seal.
  */
-const ACCEPTED: Record<number, string> = {
-  16156: 'Keep mine after an unhide while the conflict waited',
-  3259: 'a clear sent on a base taken late',
+const ACCEPTED: Record<number, { rules: string[]; why: string }> = {
+  16156: { rules: ['P'], why: 'Keep mine after an unhide while the conflict waited' },
+  3259: { rules: ['P'], why: 'a clear sent on a base taken late' },
 };
+
+/** The failing rules' seeds, past the accepted ones (each excused for its own rules only). */
+function failingOf(seeds: Record<string, number[]>): Record<string, number[]> {
+  return Object.fromEntries(
+    Object.entries(seeds)
+      .filter(([rule]) => FAILS.has(rule))
+      .map(([rule, xs]) => [rule, xs.filter((x) => !ACCEPTED[x]?.rules.includes(rule))] as const)
+      .filter(([, xs]) => xs.length),
+  );
+}
 
 /** The suite's own run: about 30 s on a laptop, beside the other files. */
 const DEFAULT_N = 1000;
@@ -107,6 +118,12 @@ async function planted(name: string, plant: Plant): Promise<string[]> {
   return [...new Set((await runSeq(caseSeq(name), { plant })).violations.map((v) => v.rule))];
 }
 
+describe('accepted seeds', () => {
+  it('excuse only the rule each was accepted for', () => {
+    expect(failingOf({ P: [16156, 7], Q: [16156], P_late: [5] })).toEqual({ P: [7], Q: [16156] });
+  });
+});
+
 describe("the fake keel's cap of 8", () => {
   it('an id past the 8 is excused only under the seal of the copy the value was drawn from', async () => {
     const keel = new SealKeel();
@@ -184,7 +201,7 @@ describe('the seal fuzzer: random sequences', () => {
         (seeds[rule] ??= []).push(seq.seed);
       }
     }
-    const failing = Object.fromEntries(Object.entries(seeds).filter(([rule]) => FAILS.has(rule)).map(([rule, xs]) => [rule, xs.filter((x) => !(x in ACCEPTED))]).filter(([, xs]) => xs.length));
+    const failing = failingOf(seeds);
     const out = { n, seed0, maxLen, plant: plant ?? null, ms: Date.now() - t0, counts, seeds: Object.fromEntries(Object.entries(seeds).map(([r, xs]) => [r, xs.slice(0, 200)])), failing };
     if (process.env.FUZZ_OUT) writeFileSync(process.env.FUZZ_OUT, JSON.stringify(out, null, 1));
     // A failure is shown shrunk and traced, its first seed per rule.
