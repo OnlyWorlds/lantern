@@ -515,6 +515,16 @@ describe('put it online', () => {
     expect(keel.worlds.get(id)!.els.size).toBe(2);
   });
 
+  it("keel's seal on a member's read of the old world goes up as no key of the new one (folder format 0.3.29)", async () => {
+    keel.accountPin = '4321';
+    const ids = ['e1000000-0000-7000-8000-000000000031'];
+    const local = await localWorld([{ id: ids[0], type: 'character', name: 'Wren', left_out_seal: 'S1' }]);
+    await putOnline(local, '4321');
+    const sent = new Map(keel.sentBodies.map((b) => [b.id, b]));
+    expect(sent.get(ids[0])?.name).toBe('Wren');
+    expect(sent.get(ids[0])).not.toHaveProperty('left_out_seal');
+  });
+
   it("a server with hiding switched off: said by the element's name, no world made, the phone copy stays and can be changed", async () => {
     keel.accountPin = '4321';
     keel.hiddenOff = true;

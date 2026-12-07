@@ -112,6 +112,12 @@ export interface OutboxRow {
   base?: OwElement;
   /** The edit follows an unsettled row for the same element: its base is taken when it is sent. */
   lateBase?: boolean;
+  /**
+   * keel's seal (`left_out_seal`, folder format 0.3.29) on the copy the person saw when they made this
+   * edit, taken then and never from a later base: a seal and the values it came with are one copy,
+   * and the PATCH carries it so keel keeps the ids this copy never showed. Absent: the copy had none.
+   */
+  seal?: string;
   /** The fields this edit sets. */
   values: Record<string, unknown>;
   idempotencyKey?: string;

@@ -56,6 +56,8 @@ class FakeKeel {
   /** Runs once while a feed page is in flight, after the page was built (something landing mid-walk). */
   beforePage: (() => Promise<void>) | null = null;
   idem = new Map<string, string>();
+  /** Every write's body as sent. */
+  bodies: { method: string; path: string; body: Record<string, unknown> }[] = [];
   uploads = 0;
   /** keel refuses the picture's ticket (storage_full is a 403, quota_exceeded a 429). */
   refuseTicket: { status: number; code: string } | null = null;
@@ -171,7 +173,10 @@ class FakeKeel {
     const m = path.match(/^\/([a-z]+)\/?([^/]*)\/?$/);
     if (!m) return this.err(404, 'not_found');
     const [, type, id] = m;
-    const body = init.body ? JSON.parse(String(init.body)) : {};
+    const sent = init.body ? JSON.parse(String(init.body)) : {};
+    if (method !== 'GET') this.bodies.push({ method, path, body: sent });
+    // keel's seal is read from a write, never kept as a field (folder format 0.3.29).
+    const { left_out_seal: _seal, ...body } = sent as Record<string, unknown>;
     if (method !== 'GET') {
       if (this.gate) await this.gate;
       if (this.nextError) {
@@ -734,6 +739,71 @@ describe('outbox', () => {
     const made = [...keel.els.values()].find((e) => e.name === 'Ada Vell');
     expect(made).toBeTruthy();
     expect(made!.id).not.toBe('a');
+  });
+
+  it('keel\'s seal (folder format 0.3.29): an edit sends the seal of the copy its person saw; a copy with none sends none', async () => {
+    keel.put({ id: 'a', type: 'character', name: 'Ada', left_out_seal: 'S1' });
+    keel.put({ id: 'b', type: 'character', name: 'Bo' });
+    const s = await freshWorld();
+    await s.pull();
+    await s.edit('a', { name: 'Ada Vell' });
+    await s.edit('b', { name: 'Bo Vell' });
+    setPin(s.rec, '1234');
+    await s.flush();
+    expect(keel.bodies.find((w) => w.path === '/character/a')?.body).toEqual({ name: 'Ada Vell', left_out_seal: 'S1' });
+    expect(keel.bodies.find((w) => w.path === '/character/b')?.body).toEqual({ name: 'Bo Vell' });
+  });
+
+  it('keel\'s seal: an edit on a newer copy never folds into a row made on an older one; each sends its own, a 412 keeping it', async () => {
+    keel.put({ id: 'a', type: 'character', name: 'Ada', age: 50, left_out_seal: 'S1' });
+    const s = await freshWorld();
+    await s.pull();
+    await s.edit('a', { name: 'Ada Vell' });
+    keel.put({ ...keel.els.get('a')!, age: 51, left_out_seal: 'S2' });
+    await s.pull();
+    await s.edit('a', { age: 52 }, s.serverCopy('a'));
+    expect(s.outbox.length).toBe(2);
+    setPin(s.rec, '1234');
+    await s.flush();
+    const seals = keel.bodies.filter((w) => w.method === 'PATCH').map((w) => [Object.keys(w.body).filter((k) => k !== 'left_out_seal').join(), w.body.left_out_seal]);
+    expect(seals.filter(([k]) => k === 'name').every(([, v]) => v === 'S1')).toBe(true);
+    expect(seals.filter(([k]) => k === 'age')).toEqual([['age', 'S2']]);
+    expect(keel.els.get('a')).toMatchObject({ name: 'Ada Vell', age: 52 });
+  });
+
+  it('keel\'s seal: an edit behind an unsettled row keeps the seal of the copy seen at the edit, never its late base\'s', async () => {
+    keel.put({ id: 'a', type: 'character', name: 'Ada', age: 50, left_out_seal: 'S1' });
+    const s = await freshWorld();
+    await s.pull();
+    await s.edit('a', { name: 'Ada Vell' });
+    keel.put({ ...keel.els.get('a')!, name: 'Ada of Tharn', left_out_seal: 'S2' });
+    setPin(s.rec, '1234');
+    await s.flush();
+    expect(s.outbox[0].state).toBe('needs-you');
+    const seen = s.serverCopy('a')?.left_out_seal;
+    await s.edit('a', { age: 60 }, s.serverCopy('a'));
+    expect(s.outbox[1]).toMatchObject({ lateBase: true, seal: seen });
+    await s.resolve(s.outbox[0], ['name']);
+    await s.flush();
+    const last = keel.bodies.filter((w) => w.method === 'PATCH').at(-1)!.body;
+    expect(last.age).toBe(60);
+    expect(last.left_out_seal).toBe(seen);
+    expect(s.outbox.length).toBe(0);
+  });
+
+  it('keel\'s seal: keep-as-new sends none of the old element\'s', async () => {
+    keel.put({ id: 'a', type: 'character', name: 'Ada', left_out_seal: 'S1' });
+    const s = await freshWorld();
+    await s.pull();
+    await s.edit('a', { name: 'Ada Vell' });
+    keel.els.delete('a');
+    setPin(s.rec, '1234');
+    await s.flush();
+    await s.keepAsNew(s.outbox[0]);
+    await s.flush();
+    const create = keel.bodies.find((w) => w.method === 'POST' && JSON.stringify(w.body).includes('Ada Vell'));
+    expect(create).toBeTruthy();
+    expect(JSON.stringify(create!.body)).not.toContain('S1');
   });
 
   it("a hidden element's maker keeps it as new: it goes hidden, and a key that cannot hide is refused in words, the key still working (the hidden-elements gate, F4)", async () => {

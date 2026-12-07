@@ -27,7 +27,7 @@ import { hostRefusalText, isHostRefusal } from './hostrefusal';
 import { holdSends, holdsSends, MAX_WAIT_S, readWait, tryAfterText, WaitSaid, waitScope, type SendWait, type WaitingState, type WaitScope } from './sendwait';
 import { calendarOf, clockFrom } from './time';
 import { chooseCalendar, chosenCalendar } from './calendarpick';
-import { fromWire, isKnownOf, KNOWN_OF_REFUSAL } from './knownof';
+import { fromWire, isKnownOf, KNOWN_OF_REFUSAL, LEFT_OUT_SEAL, sealOf } from './knownof';
 import { isRoomElement, roomShown, setRoomShown } from './room';
 import { aidsShown, isReadingAid, readAids, setAidsShown, type AidsRead } from './aids';
 import { isProposed } from './review';
@@ -1053,7 +1053,10 @@ export class WorldSession {
     // The element's row the web host refused, wherever it sits: this edit merges into it and sends it
     // again, with any edits queued behind it folded in first (all in memory before any await, so an
     // edit saved meanwhile meets one consistent outbox).
-    const hostRow = this.outbox.find((r) => r.id === id && r.state === 'refused' && r.keepsText);
+    // The seal of the copy this person saw (folder format 0.3.29): their edit joins only a row that
+    // carries the same one, since a row sends one seal with all its values.
+    const seal = sealOf(baseAtOpen ?? this.truth.get(id));
+    const hostRow = this.outbox.find((r) => r.id === id && r.state === 'refused' && r.keepsText && r.seal === seal);
     const taken = hostRow ? this.foldBehind(hostRow) : [];
     // This edit's own picture is the newest: an older picture refused on its own goes with it, or its
     // Try again would land it after this one.
@@ -1076,7 +1079,7 @@ export class WorldSession {
     // Otherwise only the element's last row takes an edit, and only while it waits: an older row put
     // back to waiting (a 412 retry) must never carry a newer value ahead of rows behind it.
     const last = this.lastRowFor(id);
-    const open = hostRow ?? (last?.state === 'waiting' ? last : undefined);
+    const open = hostRow ?? (last?.state === 'waiting' && last.seal === seal ? last : undefined);
     if (open) {
       if (hostRow) {
         hostRow.state = 'waiting';
@@ -1098,6 +1101,7 @@ export class WorldSession {
         id,
         base,
         lateBase: behind || undefined,
+        seal,
         values,
         photo,
         state: 'waiting',
@@ -1343,6 +1347,7 @@ export class WorldSession {
               type: row.type,
               id: row.id,
               lateBase: true,
+              seal: row.seal,
               values: {},
               photo: row.photo,
               state: 'refused',
@@ -1380,7 +1385,9 @@ export class WorldSession {
       if (row.op === 'create') {
         el = await c.create(row.type, { ...row.values, id: row.id }, { idempotencyKey: row.idempotencyKey });
       } else {
-        el = await c.patch(row.type, row.id, row.values, { ifMatch: row.base?.change_seq });
+        // The seal of the copy this edit was made on goes with it; a 412's new base never replaces it.
+        const body = row.seal ? { ...row.values, [LEFT_OUT_SEAL]: row.seal } : row.values;
+        el = await c.patch(row.type, row.id, body, { ifMatch: row.base?.change_seq });
       }
       await this.settle(row, el);
       return false;
@@ -1595,6 +1602,8 @@ export class WorldSession {
     const taken: OutboxRow[] = [];
     for (const r of after) {
       if (r.op !== 'patch' || r.state !== 'waiting') continue;
+      // An edit made on another copy keeps its own seal, and every row after it keeps its place.
+      if (r.seal !== row.seal) break;
       if (r.photo || 'image_url' in r.values) {
         for (const p of after) if ((p.seq ?? 0) < (r.seq ?? 0) && isLonePicture(p) && !taken.includes(p)) taken.push(p);
       }
@@ -1761,7 +1770,7 @@ export class WorldSession {
     const values: Record<string, unknown> = {};
     for (const [k, v] of Object.entries({ ...base, ...row.values })) {
       // keel's own record of the old element (who wrote it, through which door) is not the new one's (the S523 gate's S2).
-      if (['id', 'type', 'change_seq', 'created_at', 'updated_at', 'created_by', 'changed_by', 'changed_via', 'changed_client', 'doors'].includes(k)) continue;
+      if (['id', 'type', 'change_seq', 'created_at', 'updated_at', 'created_by', 'changed_by', 'changed_via', 'changed_client', 'doors', LEFT_OUT_SEAL].includes(k)) continue;
       if (!isEmptyValue(v)) values[k] = v;
     }
     await this.drop(row);

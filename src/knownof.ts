@@ -24,10 +24,19 @@ const AUTHOR_KEYS: readonly string[] = ['created_by', 'changed_by', 'changed_via
  * one keel shares: read from the wire, never from a list here that keel's schema can outgrow
  * (a list kept here once dropped PR 117's fields the hour it shipped). The unset fields are left out.
  */
+/** keel's seal on a body served with ids left out (folder format 0.3.29): kept with its values, sent back with a write of them. */
+export const LEFT_OUT_SEAL = 'left_out_seal';
+
+/** The seal of a copy, or none. */
+export function sealOf(el: OwElement | undefined): string | undefined {
+  const s = el ? (el as Record<string, unknown>)[LEFT_OUT_SEAL] : undefined;
+  return typeof s === 'string' && s !== '' ? s : undefined;
+}
+
 export function stubShape(el: OwElement): OwElement {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(el)) {
-    if (AUTHOR_KEYS.includes(k)) continue;
+    if (AUTHOR_KEYS.includes(k) || k === LEFT_OUT_SEAL) continue; // a seal rides a body served whole, never a stub
     if (KNOWN_OF_KEPT_KEYS.includes(k) || !isEmptyValue(v)) out[k] = v;
   }
   out.known_of = true;

@@ -30,7 +30,8 @@ export const PICTURE_MAX_BYTES = 15_000_000;
 export const BODY_MAX_BYTES = 2_400_000;
 // `x_served_trimmed` is keel's word on a body it served in part: kept in a world file, never sent up
 // (keel refuses it with a 422; folder spec §4.4 rule 6).
-const SERVER_OWNED = ['type', 'change_seq', 'created_at', 'updated_at', 'created_by', SERVED_TRIMMED];
+// `left_out_seal` is keel's seal on a member's read of the old world: it names ids of that world only.
+const SERVER_OWNED = ['type', 'change_seq', 'created_at', 'updated_at', 'created_by', SERVED_TRIMMED, 'left_out_seal'];
 
 /** A data: address as its picture, read in place: the host's connect-src refuses a fetch of one. */
 export function dataUrlBlob(url: string): Blob {
