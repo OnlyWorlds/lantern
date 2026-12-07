@@ -879,6 +879,24 @@ describe('outbox', () => {
       expect(made?.body).not.toHaveProperty('left_out_seal');
     });
 
+    it('a resync after an unhide lands the walk\'s copy with its new seal, its stamp unmoved, and the next edit carries it', async () => {
+      keel.epoch = 1;
+      keel.put({ id: 'a', type: 'character', name: 'Ada', left_out_seal: 'S1' });
+      const s = await freshWorld();
+      await s.pull();
+      expect(s.writeSeal('a', 'name')).toBe('S1');
+      // The owner unhides a link: the view widens, the stamp stays, the old cursor is refused.
+      keel.els.set('a', { ...keel.els.get('a')!, left_out_seal: 'S2' });
+      keel.epoch = 2;
+      await s.pull(true);
+      expect(s.serverCopy('a')?.left_out_seal).toBe('S2');
+      expect(s.writeSeal('a', 'name')).toBe('S2');
+      await s.edit('a', { name: 'Ada Vell' }, s.serverCopy('a'), s.writeSeal('a', 'name'));
+      setPin(s.rec, '1234');
+      await s.flush();
+      expect(patches('a')).toEqual([{ name: 'Ada Vell', left_out_seal: 'S2' }]);
+    });
+
     it("backlinks never read a seal as a link, whatever its text", async () => {
       const B = '0190a000-0000-7000-8000-00000000000b';
       const A = '0190a000-0000-7000-8000-00000000000a';
