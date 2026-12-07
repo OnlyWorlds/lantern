@@ -875,6 +875,19 @@ describe('outbox', () => {
       expect(patches('a')).toEqual([{ name: 'Ada Vell' }]);
     });
 
+    it('a seal that is not a string is none: a corrupt row sends none and gives none', async () => {
+      keel.put({ id: 'a', type: 'character', name: 'Ada', left_out_seal: 'S1' });
+      const s = await freshWorld();
+      await s.pull();
+      await db.putOutboxRow(s.id, { op: 'patch', id: 'a', type: 'character', base: s.serverCopy('a')!, seal: 42 as never, values: { name: 'Ada Vell' }, state: 'waiting', createdAt: '2026-12-01T00:00:00Z' });
+      forgetSession(s.id);
+      const again = await openWorld(s.id);
+      expect(again.writeSeal('a', 'name')).toBeNull();
+      setPin(again.rec, '1234');
+      await again.flush();
+      expect(patches('a')).toEqual([{ name: 'Ada Vell' }]);
+    });
+
     it('a create sends no seal', async () => {
       const s = await freshWorld();
       await s.pull();

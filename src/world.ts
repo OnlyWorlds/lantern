@@ -27,7 +27,7 @@ import { hostRefusalText, isHostRefusal } from './hostrefusal';
 import { holdSends, holdsSends, MAX_WAIT_S, readWait, tryAfterText, WaitSaid, waitScope, type SendWait, type WaitingState, type WaitScope } from './sendwait';
 import { calendarOf, clockFrom } from './time';
 import { chooseCalendar, chosenCalendar } from './calendarpick';
-import { fromWire, isKnownOf, KNOWN_OF_REFUSAL, LEFT_OUT_SEAL, NOT_SENT, sealOf } from './knownof';
+import { fromWire, isKnownOf, KNOWN_OF_REFUSAL, LEFT_OUT_SEAL, NOT_SENT, sealOf, sealText } from './knownof';
 import { isRoomElement, roomShown, setRoomShown } from './room';
 import { aidsShown, isReadingAid, readAids, setAidsShown, type AidsRead } from './aids';
 import { isProposed } from './review';
@@ -1072,7 +1072,7 @@ export class WorldSession {
       if (r.id !== id || r.op === 'delete' || (r.state === 'refused' && !r.keepsText)) continue;
       if (rowHolds(r, field) && (!newest || (r.seq ?? 0) > (newest.seq ?? 0))) newest = r;
     }
-    if (newest) return newest.seal ?? null;
+    if (newest) return sealText(newest.seal);
     return sealOf(this.truth.get(id)) ?? null;
   }
 
@@ -1101,8 +1101,8 @@ export class WorldSession {
     // again, with any edits queued behind it folded in first (all in memory before any await, so an
     // edit saved meanwhile meets one consistent outbox). The edit joins a row only when the row holds
     // the seal the sheet or the plan read beside its values, since a row sends one seal with all of them.
-    const sealNow = seal ?? null;
-    const same = (r: OutboxRow) => (r.seal ?? null) === sealNow;
+    const sealNow = sealText(seal);
+    const same = (r: OutboxRow) => sealText(r.seal) === sealNow;
     const hostAny = this.outbox.find((r) => r.id === id && r.state === 'refused' && r.keepsText);
     const hostRow = hostAny && same(hostAny) ? hostAny : undefined;
     const taken = hostRow ? this.foldBehind(hostRow) : [];
@@ -1453,7 +1453,7 @@ export class WorldSession {
               id: row.id,
               lateBase: true,
               // A picture split off keeps its row's seal.
-              seal: row.seal ?? null,
+              seal: sealText(row.seal),
               values: {},
               photo: row.photo,
               state: 'refused',
@@ -1492,7 +1492,8 @@ export class WorldSession {
         el = await c.create(row.type, { ...row.values, id: row.id }, { idempotencyKey: row.idempotencyKey });
       } else {
         // The seal of the copy this edit was made on goes with it; a 412's new base never replaces it.
-        const body = row.seal ? { ...row.values, [LEFT_OUT_SEAL]: row.seal } : row.values;
+        const seal = sealText(row.seal);
+        const body = seal ? { ...row.values, [LEFT_OUT_SEAL]: seal } : row.values;
         el = await c.patch(row.type, row.id, body, { ifMatch: row.base?.change_seq });
       }
       await this.settle(row, el);
@@ -1709,7 +1710,7 @@ export class WorldSession {
     for (const r of after) {
       if (r.op !== 'patch' || r.state !== 'waiting') continue;
       // An edit made on another copy keeps its own seal, and every row after it keeps its place.
-      if ((r.seal ?? null) !== (row.seal ?? null)) break;
+      if (sealText(r.seal) !== sealText(row.seal)) break;
       if (r.photo || 'image_url' in r.values) {
         for (const p of after) if ((p.seq ?? 0) < (r.seq ?? 0) && isLonePicture(p) && !taken.includes(p)) taken.push(p);
       }

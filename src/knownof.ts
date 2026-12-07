@@ -20,10 +20,14 @@ const AUTHOR_KEYS: readonly string[] = ['created_by', 'changed_by', 'changed_via
 /** keel's seal on a body served with ids left out (folder format 0.3.29): kept with its values, sent back with a write of them. */
 export const LEFT_OUT_SEAL = 'left_out_seal';
 
+/** A seal as held on a row or a plan: only a non-empty string is one; anything else (a corrupt store) is none. */
+export function sealText(v: unknown): string | null {
+  return typeof v === 'string' && v !== '' ? v : null;
+}
+
 /** The seal of a copy, or none. */
 export function sealOf(el: OwElement | undefined): string | undefined {
-  const s = el ? (el as Record<string, unknown>)[LEFT_OUT_SEAL] : undefined;
-  return typeof s === 'string' && s !== '' ? s : undefined;
+  return sealText(el ? (el as Record<string, unknown>)[LEFT_OUT_SEAL] : undefined) ?? undefined;
 }
 
 /**

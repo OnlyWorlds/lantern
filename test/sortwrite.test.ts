@@ -220,6 +220,10 @@ describe('the write run', () => {
     const old = { op: 'edit' as const, id: A, values: { name: 'Ada of Tharn' }, base: s.serverCopy(A) };
     await runWrites(s, { plan: [old], notes: [] }, () => {});
     expect(s.outbox.filter((r) => r.id === A).map((r) => r.seal)).toEqual(['S1', null]);
+    // A kept plan whose seal is not a string (a corrupt store) runs with none.
+    const odd = { op: 'edit' as const, id: N, values: { name: 'note, renamed' }, base: s.serverCopy(N), seal: { x: 1 } as never };
+    await runWrites(s, { plan: [odd], notes: [] }, () => {});
+    expect(s.outbox.filter((r) => r.id === N).map((r) => r.seal)).toEqual(['SN', null]);
   });
 });
 

@@ -4,6 +4,7 @@
 import { SORTED, type Write } from './sortplan';
 import type { WorldSession } from './world';
 import { uuid7 } from './uuid7';
+import { sealText } from './knownof';
 
 /** The plan as it is fixed: each create gets its id and key now, kept with the plan, never at send time. */
 export function fixPlan(writes: Write[]): Write[] {
@@ -45,7 +46,7 @@ export async function runWrites(s: WorldSession, k: WriteRun, save: () => void):
       else if (!s.get(w.id)) goneIds.add(w.id);
       // Judged against keel's copy when the plan was fixed, so a change made since is a conflict.
       // The seal read as the plan was fixed; a plan an older build kept has none, and sends none.
-      else await s.edit(w.id, w.values, w.base ?? s.serverCopy(w.id), w.seal ?? null);
+      else await s.edit(w.id, w.values, w.base ?? s.serverCopy(w.id), sealText(w.seal));
     } else {
       // The notes are filed, not deleted: every written row points at its note.
       const id = k.notes[i - k.plan.length];
