@@ -54,13 +54,27 @@ const EXPECTED: Record<string, string[]> = {
   'past-seal-holds': ["P-cap E1.abilities: A5 dropped from the list (left out, past the seal's 8)"],
 };
 
+/**
+ * What the conflict card said for a Pin's moved pair column as Keep mine was pressed (ids as names):
+ * "Yours" is what lands, keel's stored pair with the row's values laid over it.
+ */
+const EXPECTED_CARDS: Record<string, string[]> = {
+  // The 412's copy left the target out (hidden then, unhidden while the conflict waited): the card says
+  // so on both sides, as that copy showed it.
+  'pair-keep-mine-after-unhide': ['P1.element_type: Yours no target (character) | Changed elsewhere no target (no type)'],
+  'seed-16156': ['P1.element_type: Yours no target (character) | Changed elsewhere no target (no type)'],
+  // The row writes the type alone; the owner moved the target from L3 to L2: Keep mine lands on L2.
+  'pair-type-over-moved-target': ['P1.element_type: Yours L2 (character) | Changed elsewhere L2 (location)'],
+};
+
 setBuildBehind(false);
 
 describe('the seal fuzzer: fixed cases', () => {
   for (const name of Object.keys(CASES)) {
     it(name, async () => {
-      const { violations } = await runSeq(caseSeq(name));
+      const { violations, cards } = await runSeq(caseSeq(name));
       expect(lines(violations)).toEqual(EXPECTED[name]);
+      expect(cards).toEqual(EXPECTED_CARDS[name] ?? []);
     });
   }
 });

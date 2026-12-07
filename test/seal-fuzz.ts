@@ -24,6 +24,7 @@ const { setPin } = await import('../src/pin');
 const db = await import('../src/db');
 const { planWrites } = await import('../src/sortplan');
 const { fixPlan, runWrites } = await import('../src/sortwrite');
+const { pairSides } = await import('../src/pairshown');
 type Session = Awaited<ReturnType<typeof openWorld>>;
 type Row = import('../src/db').OutboxRow;
 
@@ -214,7 +215,7 @@ export interface RunOpts {
   plant?: Plant;
 }
 
-export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations: Violation[]; log: string[] }> {
+export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations: Violation[]; log: string[]; cards: string[] }> {
   const trace = !!opts.trace;
   const plant = opts.plant;
   const keel = new SealKeel();
@@ -267,6 +268,8 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
   const sheets: Sheet[] = [];
   let plan: { plan: ReturnType<typeof fixPlan>; notes: string[]; step?: number } | null = null;
   const ret: Violation[] = keel.violations;
+  /** What each conflict card said for a Pin's moved pair column as Keep mine was pressed (ids as names). */
+  const cards: string[] = [];
 
   // For P's class: the seals of every copy the phone holds of the element as it draws a field.
   const noteCopies = (eid: string, f: string): Set<string> =>
@@ -340,6 +343,10 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
     for (const f of moved) if (LINKS.has(f)) keel.shownInConflict(row.id, f, row.current![f]);
     // The card shows a Pin's moved type with its target (src/pairshown.ts).
     if (moved.includes('element_type')) keel.shownInConflict(row.id, 'element_id', row.current!.element_id);
+    for (const f of moved) {
+      const sides = pairSides(f, row.values, row.current!, (x) => x);
+      if (sides) cards.push(`${row.id}.${f}: Yours ${sides.yours} | Changed elsewhere ${sides.theirs}`);
+    }
     return s.resolve(row, moved);
   };
 
@@ -545,7 +552,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
   if (trace) log.push(`-- keel ends: ${['E1', 'E2', 'P1'].map((x) => `${x} ${JSON.stringify(keel.show(keel.els.get(x)!))}`).join(' · ')}`);
   forgetSession(id);
   await db.removeWorld(id);
-  return { violations: ret, log };
+  return { violations: ret, log, cards };
 }
 
 /** Delta debugging: the smallest sequence (hidden set first, then steps) that still breaks `rule`. */
