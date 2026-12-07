@@ -11,7 +11,7 @@ import { CASES, genSeq, runSeq, setBuildBehind, shrink, type Plant, type Seq } f
 import type { Violation } from './seal-keel';
 
 /** The rules a sound build never breaks; P-late and P-cap are counted, never failures. */
-const FAILS = new Set(['P', 'P-card', 'PK', 'Q', 'L']);
+const FAILS = new Set(['P', 'P-card', 'PK', 'Q', 'L', 'O']);
 
 /**
  * Random seeds whose failure is named and accepted. 16156: Keep mine after the owner added a link
@@ -52,6 +52,8 @@ const EXPECTED: Record<string, string[]> = {
   'pair-type-over-moved-target': ['P-late P1.element_id: L2 pair broken: (location,L2) -> (character,L2)'],
   'row-before-promotion': [],
   'past-seal-holds': ["P-cap E1.abilities: A5 dropped from the list (left out, past the seal's 8)"],
+  // The owner's text, changed after the plan was fixed, comes back as a card, never written over.
+  'split-plan-owner-text': [],
 };
 
 /**
@@ -86,7 +88,7 @@ async function planted(name: string, plant: Plant): Promise<string[]> {
 
 describe('the seal fuzzer: controls (each plant must be seen, or the instrument is blind)', () => {
   it('P: a build that sends no seal drops ids the phone never drew', async () => {
-    for (const name of ['second-edit-after-unhide', 'held-redraw-chips', 'guarded-row-next-edit', 'row-before-promotion', 'pin-type-after-widen']) {
+    for (const name of ['second-edit-after-unhide', 'held-redraw-chips', 'sheet-open-while-row-settles', 'row-before-promotion', 'pin-type-after-widen']) {
       expect(await planted(name, 'noseal'), name).toContain('P');
     }
   });

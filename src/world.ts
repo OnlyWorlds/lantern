@@ -85,6 +85,12 @@ function sameValue(a: unknown, b: unknown): boolean {
 /** A generic pair's columns (keel's generic_pairs): a seal names the id, a write of the type alone keeps the pair. */
 const PAIR_PARTNER: Record<string, string> = { element_type: 'element_id', element_id: 'element_type' };
 
+/** A row writes the field: its value, its pair partner (one link to keel), or a picture for `image_url`. */
+function rowHolds(r: OutboxRow, field: string): boolean {
+  const partner = PAIR_PARTNER[field];
+  return field in r.values || (!!partner && partner in r.values) || (field === 'image_url' && !!r.photo);
+}
+
 /** The 412 rule: the server's copy moved, but did it move on a field this edit touches? */
 export function movedFields(row: OutboxRow, current: OwElement): string[] {
   const base = (row.base ?? {}) as Record<string, unknown>;
@@ -171,6 +177,18 @@ export class WorldSession {
     if (take) {
       this.truth.set(el.id, el);
       this.settledDuringWalk?.add(el.id);
+    }
+    // The rows behind it keep the copy their values were drawn against: this row's fields, as they
+    // landed, are laid over those bases, so their 412 judges only what changed elsewhere since (this
+    // person's own earlier write never reads as someone else's).
+    const written = new Set([...Object.keys(row.values), ...(row.photo ? ['image_url'] : [])]);
+    for (const f of [...written]) if (PAIR_PARTNER[f]) written.add(PAIR_PARTNER[f]);
+    for (const r of this.outbox) {
+      if (r.id !== row.id || !r.base || r.lateBase || (r.seq ?? 0) < (row.seq ?? 0)) continue;
+      const laid: Record<string, unknown> = { ...r.base };
+      for (const f of written) laid[f] = (el as Record<string, unknown>)[f];
+      r.base = laid as OwElement;
+      await db.putOutboxRow(this.id, r);
     }
   }
   /** Deleted from this phone this session: their links stay hidden until keel's scrubbed copies arrive. */
@@ -1047,12 +1065,10 @@ export class WorldSession {
    * synchronously, beside the values a sheet or a plan draws, never across an await.
    */
   writeSeal(id: string, field: string): string | null {
-    const partner = PAIR_PARTNER[field];
     let newest: OutboxRow | undefined;
     for (const r of this.outbox) {
       if (r.id !== id || r.op === 'delete' || (r.state === 'refused' && !r.keepsText)) continue;
-      const holds = field in r.values || (!!partner && partner in r.values) || (field === 'image_url' && !!r.photo);
-      if (holds && (!newest || (r.seq ?? 0) > (newest.seq ?? 0))) newest = r;
+      if (rowHolds(r, field) && (!newest || (r.seq ?? 0) > (newest.seq ?? 0))) newest = r;
     }
     if (newest) return newest.seal ?? null;
     return sealOf(this.truth.get(id)) ?? null;
@@ -1153,24 +1169,33 @@ export class WorldSession {
     if (Object.keys(rest).length || restPhoto) {
       // Otherwise only the element's last row takes an edit, and only while it waits and holds the
       // same seal: an older row put back to waiting (a 412 retry) must never carry a newer value ahead
-      // of rows behind it.
+      // of rows behind it. And a field the row does not hold joins it only when the row's base is no
+      // newer than the copy the edit was drawn against (a base taken late counts as newest), or a
+      // change made elsewhere in between would be written over unseen.
       const last = this.lastRowFor(id);
-      if (last && last !== hostAny && last.state === 'waiting' && same(last)) {
+      const editFields = [...Object.keys(rest), ...(restPhoto ? ['image_url'] : [])];
+      const baseFits = (r: OutboxRow) =>
+        !baseAtOpen || editFields.every((f) => rowHolds(r, f)) || (!r.lateBase && !!r.base && (r.base.change_seq ?? 0) <= (baseAtOpen.change_seq ?? 0));
+      if (last && last !== hostAny && last.state === 'waiting' && same(last) && baseFits(last)) {
         mergeInto(last, rest, restPhoto);
         puts.push(last);
       } else {
         const el = this.view.get(id);
         if (!el) throw new Error('That element is not on this phone.');
-        // A row for this element still in the outbox (being sent, a create not landed, a conflict):
-        // this edit follows it, and its base is the server's copy at the moment it is sent.
-        const behind = this.outbox.some((r) => r.id === id);
-        const base = behind ? undefined : baseAtOpen ?? this.truth.get(id);
+        // A row for this element still in the outbox (being sent, a create not landed, a conflict): this
+        // edit follows it. Its base stays the copy its values were drawn against (a sheet's open, a plan's
+        // fixing), so a change made elsewhere since is the 412 rule's to judge, never written over; the
+        // rows ahead lay their own fields over it as they land (`settle`). Only with no such copy, or a
+        // create or delete ahead, is its base the server's copy at the moment it is sent.
+        const ahead = this.outbox.filter((r) => r.id === id);
+        const late = ahead.length > 0 && (!baseAtOpen || ahead.some((r) => r.op !== 'patch'));
+        const base = late ? undefined : baseAtOpen ?? this.truth.get(id);
         made = {
-          op: behind || base ? 'patch' : 'create',
+          op: ahead.length || base ? 'patch' : 'create',
           type: el.type,
           id,
           base,
-          lateBase: behind || undefined,
+          lateBase: late || undefined,
           seal: sealNow,
           values: rest,
           photo: restPhoto,

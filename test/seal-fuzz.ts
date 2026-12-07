@@ -283,6 +283,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
     const start = el[f];
     const sh: Sheet = { id: eid, f, start, base: s.serverCopy(eid), seal: s.writeSeal(eid, f), lo: new Set() };
     if (LINKS.has(f)) keel.draw(eid, f, start);
+    keel.showValue(eid, f, start);
     sh.lo = noteCopies(eid, f === 'element_type' ? 'element_id' : f);
     // A Pin's type is text to the SDK and a link column to keel: its sheet is read beside the pair's id.
     if (f === 'element_type') keel.draw(eid, 'element_id', el.element_id);
@@ -341,6 +342,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
     }
     for (const [f, xs] of watch) keel.watchKeep(row.id, f, xs);
     for (const f of moved) if (LINKS.has(f)) keel.shownInConflict(row.id, f, row.current![f]);
+    for (const f of moved) keel.showValue(row.id, f, row.current![f]);
     // The card shows a Pin's moved type with its target (src/pairshown.ts).
     if (moved.includes('element_type')) keel.shownInConflict(row.id, 'element_id', row.current!.element_id);
     for (const f of moved) {
@@ -348,6 +350,12 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
       if (sides) cards.push(`${row.id}.${f}: Yours ${sides.yours} | Changed elsewhere ${sides.theirs}`);
     }
     return s.resolve(row, moved);
+  };
+
+  // Take theirs: the same card was on the screen (O reads what it showed).
+  const takeTheirs = (row: Row) => {
+    for (const f of movedFields(row, row.current!)) keel.showValue(row.id, f, row.current![f]);
+    return s.resolve(row, []);
   };
 
   const snapshot = () => s.outbox.slice().sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0)).map(fmtRow).join(' | ') || '(empty)';
@@ -393,7 +401,13 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
           if (trace) log.push(`    plan not fixed: ${planned.skipped.map((x) => x.reason).join('; ') || 'nothing'}`);
           break;
         }
-        for (const w of planned.writes) if (w.op === 'edit') for (const f of Object.keys(w.values)) if (LINKS.has(f)) keel.draw(w.id, f, s.get(w.id)?.[f]), planDraws.set(`${w.id}.${f}`, noteCopies(w.id, f));
+        for (const w of planned.writes) {
+          if (w.op !== 'edit') continue;
+          for (const f of Object.keys(w.values)) {
+            keel.showValue(w.id, f, s.get(w.id)?.[f]);
+            if (LINKS.has(f)) keel.draw(w.id, f, s.get(w.id)?.[f]), planDraws.set(`${w.id}.${f}`, noteCopies(w.id, f));
+          }
+        }
         plan = { plan: fixPlan(planned.writes), notes: [], step: 0 };
         if (trace) log.push(`    plan fixed: ${JSON.stringify(plan.plan.map((w) => (w.op === 'edit' ? { id: w.id, values: w.values, base: w.base?.change_seq, seal: w.seal } : w)))}`);
         break;
@@ -466,7 +480,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
         try {
           if (row.state === 'needs-you' && row.current) {
             if (st.how === 'mine' || st.how === 'retry') await keepMine(row);
-            else await s.resolve(row, []);
+            else await takeTheirs(row);
           } else if (row.state === 'refused') {
             if (st.how === 'retry' || st.how === 'mine') await s.retryRefused(row);
             else await s.drop(row);
@@ -523,7 +537,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
     if (trace) log.push(`end: ${fmtRow(row)}`);
     if (row.state === 'needs-you' && row.current) {
       if (r() < 0.5) await keepMine(row);
-      else await s.resolve(row, []);
+      else await takeTheirs(row);
     } else if (row.state === 'refused' && row.keepsText) {
       const bad = Object.keys(row.values).find((f) => /BAD/.test(String(row.values[f])));
       const n = fixes.get(row.seq!) ?? 0;
@@ -676,6 +690,12 @@ export const CASES: Record<string, Omit<Seq, 'seed'> & { seed?: number }> = {
   'row-before-promotion': {
     hidden: ['A2'],
     steps: [{ k: 'pinOff' }, { k: 'open', el: 'E1', f: 'abilities' }, { k: 'save', el: 'E1', f: 'abilities', add: 'A3' }, { k: 'promote' }, { k: 'poll' }, { k: 'pinOn' }],
+  },
+  // A sort plan split by seal (a waiting row under the older seal holds abilities); the owner changes the
+  // second part's field after the plan is fixed: a card for it, never an overwrite.
+  'split-plan-owner-text': {
+    hidden: [],
+    steps: [{ k: 'pinOff' }, { k: 'edit', el: 'E1', f: 'abilities', add: 'A3' }, { k: 'owner', el: 'E1', f: 'name' }, { k: 'poll' }, { k: 'fix', rows: [{ el: 'E1', f: 'abilities', add: 'A4' }, { el: 'E1', f: 'description' }] }, { k: 'pinOn' }, { k: 'owner', el: 'E1', f: 'description' }, { k: 'run' }],
   },
   // Past SEAL_HOLDS: nine abilities left out, the seal names eight; a promotion before the save (so
   // none is hidden from the writer any more): the eight named are kept, the ninth is written as before.

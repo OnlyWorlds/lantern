@@ -40,9 +40,11 @@ export const PAIR: Record<string, [string, string]> = { pin: ['element_type', 'e
  * PK: an id the row's own copy left out, still hidden at Keep mine, dropped.
  * Q: an older value of the person's landing after a newer one of theirs.
  * L: a fixed host refusal that never sends, or an outbox that never goes quiet.
+ * O: a value another writer wrote to a field that is not a link (a text), overwritten by the phone
+ *    with no conflict card shown for it and never drawn by the edit that wrote over it.
  */
 export interface Violation {
-  rule: 'P' | 'P-card' | 'P-late' | 'P-cap' | 'PK' | 'Q' | 'L';
+  rule: 'P' | 'P-card' | 'P-late' | 'P-cap' | 'PK' | 'Q' | 'L' | 'O';
   key: string;
   what: string;
 }
@@ -51,6 +53,8 @@ export interface Landing {
   intent: number | null; // the person's edit() call that made the value; null when unknown or ambiguous
   by: 'phone' | 'owner';
   value: string;
+  /** keel's stamp of the write. */
+  at: number;
 }
 
 export class SealKeel {
@@ -81,7 +85,7 @@ export class SealKeel {
   firstIntent = new Map<string, number>();
   landings = new Map<string, Landing[]>();
   violations: Violation[] = [];
-  /** The PATCH bodies the phone sent (for F1-style reads on the wire). */
+  /** The PATCH bodies the phone sent, as they reached keel. */
   sent: { id: string; body: Record<string, unknown> }[] = [];
 
   note(s: string): void {
@@ -140,6 +144,29 @@ export class SealKeel {
   drawOf = new Map<string, Set<string>>();
   intendDraw(n: number, f: string, leftOut: Set<string>): void {
     this.drawOf.set(`${n}|${f}`, leftOut);
+  }
+
+  /** (el.field) -> every value the phone showed for the field (a sheet's open, a plan's fixing, a conflict card), with keel's stamp then (O). */
+  shownValues = new Map<string, { v: string; at: number }[]>();
+  showValue(id: string, f: string, value: unknown): void {
+    const k = SealKeel.key(id, f);
+    let list = this.shownValues.get(k);
+    if (!list) this.shownValues.set(k, (list = []));
+    list.push({ v: JSON.stringify(value ?? null), at: this.seq });
+  }
+
+  /** O at the landing: a text another writer wrote, written over though the phone never showed it since. */
+  private checkO(old: El, now: El, sent: Record<string, unknown>): void {
+    const links = new Set([...this.linkFields(old.type), ...(PAIR[old.type] ? [PAIR[old.type][0]] : [])]);
+    for (const f of Object.keys(sent)) {
+      if (links.has(f)) continue;
+      const k = SealKeel.key(old.id, f);
+      const last = this.landings.get(k)?.at(-1);
+      const was = JSON.stringify(old[f] ?? null);
+      if (last?.by !== 'owner' || last.value !== was || was === JSON.stringify(now[f] ?? null)) continue;
+      if (this.shownValues.get(k)?.some((d) => d.v === was && d.at >= last.at)) continue;
+      this.violations.push({ rule: 'O', key: k, what: `the owner's ${was} written over by ${JSON.stringify(sent[f] ?? null)}, never shown on the phone` });
+    }
   }
 
   intend(id: string, f: string, value: unknown, n: number): void {
@@ -292,7 +319,7 @@ export class SealKeel {
       const n = this.intents.get(k)?.get(JSON.stringify(sentValue ?? null));
       intent = n !== undefined && n >= 0 ? n : null;
     }
-    list.push({ intent, by, value: JSON.stringify(value ?? null) });
+    list.push({ intent, by, value: JSON.stringify(value ?? null), at: this.seq });
   }
 
   /** P at the landing that would lose an id: checked against what the phone drew before it. */
@@ -437,6 +464,7 @@ export class SealKeel {
       const merged = this.remerge(el, fields, this.opened(id, seal));
       const now = { ...el, ...merged, change_seq: ++this.seq } as El;
       this.checkP(el, now, fields, seal);
+      this.checkO(el, now, fields);
       // What the phone sent it knew: its own ids count as drawn from here on.
       for (const f of this.linkFields(type)) if (f in fields) this.draw(id, f, fields[f]);
       this.els.set(id, now);

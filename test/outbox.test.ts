@@ -743,6 +743,12 @@ describe('outbox', () => {
 
   describe("keel's seal (left_out_seal, folder format 0.3.29)", () => {
     const patches = (id: string) => keel.bodies.filter((w) => w.method === 'PATCH' && w.path === `/character/${id}`).map((w) => w.body);
+    /** Until the outbox's first row is on its way (held by `keel.gate`). */
+    const inFlight = async (s: { outbox: OutboxRowT[] }) => {
+      for (let i = 0; i < 200 && s.outbox[0]?.state !== 'sending'; i++) await new Promise((r) => setTimeout(r, 1));
+    };
+    /** The bodies in the order first sent, a resend after a 412 counted once. */
+    const distinct = (bs: Record<string, unknown>[]) => bs.filter((b, i) => bs.findIndex((x) => JSON.stringify(x) === JSON.stringify(b)) === i);
 
     it('an edit sends the seal its sheet read as it opened; a copy with none sends none', async () => {
       keel.put({ id: 'a', type: 'character', name: 'Ada', left_out_seal: 'S1' });
@@ -789,7 +795,7 @@ describe('outbox', () => {
       await s.flush();
       const sent = patches('a');
       expect(sent.filter((b) => 'name' in b).every((b) => b.left_out_seal === 'S1')).toBe(true);
-      expect(sent.filter((b) => 'age' in b)).toEqual([{ age: 52, left_out_seal: 'S2' }]);
+      expect(distinct(sent.filter((b) => 'age' in b))).toEqual([{ age: 52, left_out_seal: 'S2' }]);
       expect(keel.els.get('a')).toMatchObject({ name: 'Ada Vell', age: 52 });
       expect(s.outbox.length).toBe(0);
     });
@@ -810,11 +816,12 @@ describe('outbox', () => {
       expect(s.outbox.map((r) => [r.state, r.seal])).toEqual([['refused', 'S1'], ['waiting', 'S2']]);
       await s.edit('a', { description: 'd fixed' }, s.serverCopy('a'), s.writeSeal('a', 'description'));
       await s.flush();
-      // The fixed row goes first (sent again after keel's 412 on the newer copy), under its own seal.
-      const sent = patches('a');
-      expect(sent.at(-1)).toEqual({ traits: ['t1'], left_out_seal: 'S2' });
-      expect(sent.length).toBeGreaterThan(1);
-      for (const b of sent.slice(0, -1)) expect(b).toEqual({ description: 'd fixed', left_out_seal: 'S1' });
+      // The fixed row goes first, under its own seal, then the later row under its own (each may be sent
+      // again after keel's 412 on a copy its own earlier row moved).
+      expect(distinct(patches('a'))).toEqual([
+        { description: 'd fixed', left_out_seal: 'S1' },
+        { traits: ['t1'], left_out_seal: 'S2' },
+      ]);
       expect(s.outbox.length).toBe(0);
     });
 
@@ -895,6 +902,70 @@ describe('outbox', () => {
       setPin(s.rec, '1234');
       await s.flush();
       expect(patches('a')).toEqual([{ name: 'Ada Vell', left_out_seal: 'S2' }]);
+    });
+
+    it('an edit behind a waiting row keeps the copy it was drawn against: a change made elsewhere since is a card, never written over', async () => {
+      keel.put({ id: 'a', type: 'character', name: 'Ada', description: 'd0', age: 50 });
+      const s = await freshWorld();
+      await s.pull();
+      setPin(s.rec, '1234');
+      // A sheet opened now, on description; an age edit goes out and is held in flight; the owner
+      // rewrites description; then the sheet saves, behind the age row.
+      const atOpen = s.serverCopy('a');
+      let release = () => {};
+      keel.gate = new Promise<void>((r) => (release = r));
+      await s.edit('a', { age: 51 }, s.serverCopy('a'), s.writeSeal('a', 'age'));
+      const sending = s.flush();
+      await inFlight(s);
+      keel.put({ ...keel.els.get('a')!, description: 'the owner wrote this' });
+      await s.edit('a', { description: 'mine' }, atOpen, s.writeSeal('a', 'description'));
+      expect(s.outbox.map((r) => [r.state, r.lateBase ?? false])).toEqual([['sending', false], ['waiting', false]]);
+      keel.gate = null;
+      release();
+      await sending;
+      await s.flush();
+      expect(keel.els.get('a')).toMatchObject({ age: 51, description: 'the owner wrote this' });
+      expect(s.outbox.map((r) => [r.state, Object.keys(r.values)])).toEqual([['needs-you', ['description']]]);
+    });
+
+    it('a field drawn against an older copy never joins a row on a newer one: the change in between stays a card', async () => {
+      keel.put({ id: 'a', type: 'character', name: 'Ada', description: 'd0', age: 50 });
+      const s = await freshWorld();
+      await s.pull();
+      // A sort plan fixed now; the owner rewrites description; the phone reads it; an age edit waits.
+      const planBase = s.serverCopy('a');
+      keel.put({ ...keel.els.get('a')!, description: 'the owner wrote this' });
+      await s.pull();
+      await s.edit('a', { age: 51 }, s.serverCopy('a'), s.writeSeal('a', 'age'));
+      // The plan runs: its description was drawn against the older copy.
+      await s.edit('a', { description: 'd0, and more' }, planBase, s.writeSeal('a', 'description'));
+      expect(s.outbox.length).toBe(2);
+      setPin(s.rec, '1234');
+      await s.flush();
+      expect(keel.els.get('a')).toMatchObject({ age: 51, description: 'the owner wrote this' });
+      expect(s.outbox.map((r) => [r.state, Object.keys(r.values)])).toEqual([['needs-you', ['description']]]);
+    });
+
+    it("this person's own earlier write never reads as a change made elsewhere: it is laid over the bases behind it as it lands", async () => {
+      keel.put({ id: 'a', type: 'character', name: 'Ada', description: 'd0' });
+      const s = await freshWorld();
+      await s.pull();
+      const atOpen = s.serverCopy('a');
+      setPin(s.rec, '1234');
+      // The first save is in flight when a second sheet, opened before it, saves the same field.
+      let release = () => {};
+      keel.gate = new Promise<void>((r) => (release = r));
+      await s.edit('a', { description: 'first' }, atOpen, s.writeSeal('a', 'description'));
+      const sending = s.flush();
+      await inFlight(s);
+      await s.edit('a', { description: 'second' }, atOpen, s.writeSeal('a', 'description'));
+      expect(s.outbox.map((r) => [r.state, r.lateBase ?? false])).toEqual([['sending', false], ['waiting', false]]);
+      keel.gate = null;
+      release();
+      await sending;
+      await s.flush();
+      expect(keel.els.get('a')?.description).toBe('second');
+      expect(s.outbox.length).toBe(0);
     });
 
     it("backlinks never read a seal as a link, whatever its text", async () => {
