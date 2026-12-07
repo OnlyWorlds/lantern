@@ -1395,11 +1395,23 @@ export class WorldSession {
       row.error = error;
       await db.putOutboxRow(this.id, row);
     };
-    if (e instanceof OwPreconditionFailedError) {
-      const current = e.current ? fromWire({ ...(e.current as OwElement), type: (e.current as OwElement).type || row.type }) : null;
+    // A stale If-Match: keel's own 412 carries the element as it is now. One that does not (no
+    // `current`, or another code, as a view that moved) says only that this copy is old, never that
+    // the element is gone: it is read again, and only that read's 404 or 410 says Deleted elsewhere.
+    if (row.op === 'patch' && (e instanceof OwPreconditionFailedError || (e instanceof OwApiError && e.status === 412))) {
+      let current = e instanceof OwPreconditionFailedError && e.current
+        ? fromWire({ ...(e.current as OwElement), type: (e.current as OwElement).type || row.type })
+        : null;
       if (!current) {
-        await keep('gone', 'Deleted elsewhere');
-        return false;
+        try {
+          current = fromWire({ ...(await c.get(row.type, row.id)), type: row.type } as OwElement);
+        } catch (read) {
+          if (read instanceof OwApiError && (read.status === 404 || read.status === 410)) {
+            await keep('gone', 'Deleted elsewhere');
+            return false;
+          }
+          return this.onSendError(c, row, read, attempt);
+        }
       }
       if (Object.keys(row.values).every((f) => sameValue(row.values[f], current[f]))) {
         await this.settle(row, current);

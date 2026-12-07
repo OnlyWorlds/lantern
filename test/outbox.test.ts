@@ -25,6 +25,12 @@ class FakeKeel {
   els = new Map<string, El>();
   deleted: { id: string; type: string; seq: number }[] = [];
   seq = 0;
+  /** How the next stale If-Match is answered: keel's own form by default; then once each, a 412 without `current`, or one of another code (a view that moved). */
+  next412: 'whole' | 'no-current' | 'other-code' = 'whole';
+  /** Run once, right after the next stale If-Match is answered (what happens between the 412 and the read). */
+  after412: (() => void) | null = null;
+  /** keel answers a read of a deleted element 410 (its tombstone); this fake says 404 unless told. */
+  goneIs410 = false;
   pin = '1234';
   offline = false;
   calls: string[] = [];
@@ -202,6 +208,7 @@ class FakeKeel {
     }
     if (method === 'GET') {
       const el = this.els.get(id);
+      if (!el && this.goneIs410 && this.deleted.some((d) => d.id === id)) return this.err(410, 'gone');
       return el ? this.json(200, el) : this.err(404, 'not_found');
     }
     if (method === 'PATCH') {
@@ -209,6 +216,13 @@ class FakeKeel {
       if (!el) return this.err(404, 'not_found');
       const ifMatch = headers.get('If-Match');
       if (ifMatch !== null && Number(ifMatch.replace(/"/g, '')) !== el.change_seq) {
+        const form = this.next412;
+        this.next412 = 'whole';
+        const after = this.after412;
+        this.after412 = null;
+        if (after) queueMicrotask(after);
+        if (form === 'no-current') return this.err(412, 'precondition_failed');
+        if (form === 'other-code') return this.err(412, 'view_changed', { reason: 'view' });
         return this.err(412, 'precondition_failed', { current: el });
       }
       return answer(this.json(200, this.put({ ...el, ...body })));
@@ -580,6 +594,47 @@ describe('outbox', () => {
     expect(s.outbox.length).toBe(0);
     expect(s.get('a')?.name).toBe('Ada of Tharn');
     expect(keel.els.get('a')?.name).toBe('Ada of Tharn');
+  });
+
+  it('412 without the current copy: the element is read again and the edit goes on it, never "Deleted elsewhere"', async () => {
+    keel.put({ id: 'a', type: 'character', name: 'Ada', age: 50 });
+    const s = await freshWorld();
+    await s.pull();
+    await s.edit('a', { name: 'Ada Vell' });
+    keel.put({ ...keel.els.get('a')!, age: 51 }); // someone else, another field
+    keel.next412 = 'no-current';
+    setPin(s.rec, '1234');
+    await s.flush();
+    expect(s.outbox.filter((r) => r.state === 'gone')).toEqual([]);
+    expect(s.waitingCount()).toBe(0);
+    expect(keel.els.get('a')).toMatchObject({ name: 'Ada Vell', age: 51 });
+  });
+
+  it('412 without the current copy on an element deleted since: gone, by the read\'s 410 (keel\'s tombstone)', async () => {
+    keel.put({ id: 'a', type: 'character', name: 'Ada' });
+    const s = await freshWorld();
+    await s.pull();
+    await s.edit('a', { name: 'Ada Vell' });
+    keel.put({ ...keel.els.get('a')!, name: 'Ada' });
+    keel.next412 = 'no-current';
+    keel.goneIs410 = true;
+    keel.after412 = () => { keel.els.delete('a'); keel.deleted.push({ id: 'a', type: 'character', seq: ++keel.seq }); }; // deleted between the 412 and the read
+    setPin(s.rec, '1234');
+    await s.flush();
+    expect(s.outbox[0]?.state).toBe('gone');
+  });
+
+  it('412 of another code (a view that moved): the element is read again and the edit goes on it, never refused', async () => {
+    keel.put({ id: 'a', type: 'character', name: 'Ada', age: 50 });
+    const s = await freshWorld();
+    await s.pull();
+    await s.edit('a', { name: 'Ada Vell' });
+    keel.put({ ...keel.els.get('a')!, age: 51 });
+    keel.next412 = 'other-code';
+    setPin(s.rec, '1234');
+    await s.flush();
+    expect(s.outbox.filter((r) => r.state === 'refused')).toEqual([]);
+    expect(keel.els.get('a')).toMatchObject({ name: 'Ada Vell', age: 51 });
   });
 
   it('a link set compares as a set: a reordered array is not a conflict', async () => {
