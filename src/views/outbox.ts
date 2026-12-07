@@ -10,6 +10,7 @@ import type { OutboxRow } from '../db';
 import { askPin, pinSheet, type View } from './world';
 import { afterPress } from '../press';
 import { waitingLine } from '../sendwait';
+import { pairShown } from '../pairshown';
 
 function show(s: WorldSession, type: string, field: string, v: unknown): string {
   if (isEmptyValue(v)) return '(empty)';
@@ -30,19 +31,21 @@ function conflictCard(s: WorldSession, row: OutboxRow): HTMLElement {
   const mine = choices.get(key) ?? new Set(moved);
   choices.set(key, mine);
   const card = h('div', { class: 'conflict', 'data-conflict': row.id });
+  // A Pin's pair is one link: its moved column is shown with the other (src/pairshown.ts).
+  const nameOf = (id: string) => elName(s.get(id));
   const render = () => {
     const pairs = moved.map((f) => {
       const yours = h(
         'button',
         { class: `side${mine.has(f) ? ' on' : ''}`, type: 'button', 'aria-pressed': String(mine.has(f)) },
         h('span', { class: 'who' }, 'Yours, from this phone'),
-        h('span', { class: 'val' }, show(s, row.type, f, row.values[f])),
+        h('span', { class: 'val' }, pairShown(f, { ...(row.base ?? {}), ...row.values }, nameOf) ?? show(s, row.type, f, row.values[f])),
       );
       const theirs = h(
         'button',
         { class: `side${mine.has(f) ? '' : ' on'}`, type: 'button', 'aria-pressed': String(!mine.has(f)) },
         h('span', { class: 'who' }, 'Changed elsewhere'),
-        h('span', { class: 'val' }, show(s, row.type, f, current[f])),
+        h('span', { class: 'val' }, pairShown(f, current, nameOf) ?? show(s, row.type, f, current[f])),
       );
       yours.addEventListener('click', () => {
         mine.add(f);
