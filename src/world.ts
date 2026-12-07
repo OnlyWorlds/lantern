@@ -728,7 +728,8 @@ export class WorldSession {
       const m = new Map<string, string[]>();
       for (const el of this.elements()) {
         for (const [k, v] of Object.entries(el)) {
-          if (k === 'id' || k === 'created_by') continue;
+          // keel's seal is opaque text, never a link, whatever it reads as.
+          if (k === 'id' || k === 'created_by' || k === LEFT_OUT_SEAL) continue;
           const ids = Array.isArray(v) ? v : typeof v === 'string' && v.length === 36 && v[8] === '-' ? [v] : [];
           for (const t of ids) {
             if (typeof t !== 'string' || t === el.id) continue;

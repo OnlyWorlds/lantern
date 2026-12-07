@@ -879,6 +879,17 @@ describe('outbox', () => {
       expect(made?.body).not.toHaveProperty('left_out_seal');
     });
 
+    it("backlinks never read a seal as a link, whatever its text", async () => {
+      const B = '0190a000-0000-7000-8000-00000000000b';
+      const A = '0190a000-0000-7000-8000-00000000000a';
+      keel.put({ id: B, type: 'location', name: 'Tharn' });
+      // keel's seal is opaque: a text that happens to read as an id is still no link.
+      keel.put({ id: A, type: 'character', name: 'Ada', left_out_seal: B });
+      const s = await freshWorld();
+      await s.pull();
+      expect(s.backlinks(B)).toEqual([]);
+    });
+
     it("keep-as-new sends none of the old element's seal", async () => {
       keel.put({ id: 'a', type: 'character', name: 'Ada', left_out_seal: 'S1' });
       const s = await freshWorld();

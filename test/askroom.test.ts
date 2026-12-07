@@ -38,3 +38,13 @@ describe('Ask and the room switch', () => {
     expect(c.leftOut.room).toEqual([]);
   });
 });
+
+describe("Ask and keel's seal", () => {
+  it("a copy's seal never reaches keel's AI (folder format 0.3.29)", () => {
+    const sealed = { ...mira, left_out_seal: 'SEAL-TEXT-7f3a' } as unknown as OwElement;
+    const c = askContext(W, [{ element: sealed }] as unknown as OwLookupHit<OwElement>[], buildWorldIndex([sealed]));
+    expect(c.context.join('\n')).toContain('Mira Thel');
+    expect(c.context.join('\n')).not.toContain('SEAL-TEXT-7f3a');
+    expect(c.context.join('\n')).not.toContain('left_out_seal');
+  });
+});
