@@ -925,7 +925,7 @@ describe('outbox', () => {
 
     it("keep-as-new strips keel's own keys by the list putting a world online strips", async () => {
       const { SERVER_FIELDS } = await import('@onlyworlds/sdk');
-      keel.put({ id: 'a', type: 'character', name: 'Ada', created_at: 'c', updated_at: 'u', created_by: 'u1', changed_by: 'u2', changed_via: 'door', changed_client: 'tool', doors: ['mcp'], left_out_seal: 'S1' });
+      keel.put({ id: 'a', type: 'character', name: 'Ada', created_at: 'c', updated_at: 'u', created_by: 'u1', changed_by: 'u2', changed_via: 'door', changed_client: 'tool', doors: ['mcp'], left_out_seal: 'S1', x_served_trimmed: true });
       const s = await freshWorld();
       await s.pull();
       await s.edit('a', { name: 'Ada Vell' }, s.serverCopy('a'), s.writeSeal('a', 'name'));
@@ -936,7 +936,8 @@ describe('outbox', () => {
       await s.flush();
       const create = keel.bodies.find((w) => w.method === 'POST' && w.body.name === 'Ada Vell');
       expect(create).toBeTruthy();
-      for (const k of [...SERVER_FIELDS, 'left_out_seal']) expect(create!.body, k).not.toHaveProperty(k);
+      // keel's mark on a body it served in part goes too: keel refuses it on a write.
+      for (const k of [...SERVER_FIELDS, 'left_out_seal', 'x_served_trimmed']) expect(create!.body, k).not.toHaveProperty(k);
     });
   });
 

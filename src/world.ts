@@ -1849,7 +1849,7 @@ export class WorldSession {
     const values: Record<string, unknown> = {};
     for (const [k, v] of Object.entries({ ...base, ...row.values })) {
       // keel's own record of the old element (who wrote it, through which door) is not the new one's (the S523 gate's S2):
-      // the list putting a world online strips too, its seal included.
+      // the list putting a world online strips too, the seal and the served-in-part mark included.
       if (k === 'id' || NOT_SENT.includes(k)) continue;
       if (!isEmptyValue(v)) values[k] = v;
     }

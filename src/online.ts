@@ -28,10 +28,6 @@ export const PICTURES_MAX = 200;
 export const PICTURE_MAX_BYTES = 15_000_000;
 /** keel reads at most 2.5 MB of a request body (a 413 past it); Lantern keeps a margin under it. */
 export const BODY_MAX_BYTES = 2_400_000;
-// keel's own keys (the list keep-as-new strips too; the seal names ids of the old world only), and
-// `x_served_trimmed`, keel's word on a body it served in part: kept in a world file, never sent up
-// (keel refuses it with a 422; folder spec §4.4 rule 6).
-const SERVER_OWNED = [...NOT_SENT, SERVED_TRIMMED];
 
 /** A data: address as its picture, read in place: the host's connect-src refuses a fetch of one. */
 export function dataUrlBlob(url: string): Blob {
@@ -229,9 +225,9 @@ function refusalLine(e: OwApiError, items: { element: Record<string, unknown> }[
   return `OnlyWorlds would not take ${name} (${pick.s.error?.message ?? pick.s.error?.code ?? 'refused'}). Nothing was made.`;
 }
 
-/** An element as it goes up: without the server's own keys, hidden as keel takes it. */
+/** An element as it goes up: without keel's own keys (the list keep-as-new strips too), hidden as keel takes it. */
 function bodyOf(el: Record<string, unknown>): Record<string, unknown> {
-  return withHiddenForCreate(Object.fromEntries(Object.entries(el).filter(([k]) => !SERVER_OWNED.includes(k))));
+  return withHiddenForCreate(Object.fromEntries(Object.entries(el).filter(([k]) => !NOT_SENT.includes(k))));
 }
 
 const isHeld = (el: Record<string, unknown>) => typeof el.image_url === 'string' && el.image_url.startsWith('data:');
