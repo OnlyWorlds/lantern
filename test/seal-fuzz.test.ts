@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { CASES, genSeq, runSeq, setBuildBehind, shrink, type Plant, type Seq } from './seal-fuzz';
-import type { Violation } from './seal-keel';
+import { SealKeel, type Violation } from './seal-keel';
 
 /** The rules a sound build never breaks; P-late and P-cap are counted, never failures. */
 const FAILS = new Set(['P', 'P-card', 'PK', 'Q', 'L', 'O']);
@@ -106,6 +106,30 @@ describe('the seal fuzzer: fixed cases', () => {
 async function planted(name: string, plant: Plant): Promise<string[]> {
   return [...new Set((await runSeq(caseSeq(name), { plant })).violations.map((v) => v.rule))];
 }
+
+describe("the fake keel's cap of 8", () => {
+  it('an id past the 8 is excused only under the seal of the copy the value was drawn from', async () => {
+    const keel = new SealKeel();
+    const ids = ['X1', 'X2', 'X3', 'X4', 'X5', 'X6', 'X7', 'X8', 'X9'];
+    for (const x of ids) keel.ownerPut({ id: x, type: 'ability', name: x });
+    keel.ownerPut({ id: 'E', type: 'character', name: 'E', abilities: ids });
+    for (const x of ids) keel.hidden.add(x);
+    // An older copy leaves nine out: its seal names eight.
+    const oldSeal = keel.served(keel.els.get('E')!).left_out_seal;
+    const unnamed = ids.find((x) => keel.unnamed('E', oldSeal, `abilities:${x}`))!;
+    expect(unnamed).toBeTruthy();
+    // The owner drops another: the copy the person draws from leaves eight out, all named.
+    const gone = unnamed === 'X1' ? 'X2' : 'X1';
+    keel.ownerPut({ ...keel.els.get('E')!, abilities: ids.filter((x) => x !== gone) });
+    const drawn = keel.served(keel.els.get('E')!);
+    keel.intend('E', 'abilities', [], 1);
+    keel.intendDraw(1, 'abilities', keel.noteLeftOut('E', 'abilities', [drawn.left_out_seal]), [], [drawn.left_out_seal]);
+    // A write carrying the older copy's seal (a wrong seal), nothing hidden from the writer any more.
+    keel.role = 'co_builder';
+    await keel.fetch('https://keel.test/api/v2/character/E', { method: 'PATCH', headers: { 'API-Pin': keel.pin }, body: JSON.stringify({ abilities: [], left_out_seal: oldSeal }) });
+    expect(keel.violations.filter((v) => v.key === 'E.abilities' && v.what.startsWith(`${unnamed} `)).map((v) => v.rule)).toEqual(['P']);
+  });
+});
 
 describe('the seal fuzzer: controls (each plant must be seen, or the instrument is blind)', () => {
   it('P: a build that sends no seal drops ids the phone never drew', async () => {

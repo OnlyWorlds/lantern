@@ -144,8 +144,11 @@ export class SealKeel {
   drawOf = new Map<string, Set<string>>();
   /** intent n's draw: (field) -> the ids it showed (P reads "never drew" at the edit's own draw). */
   drawnAt = new Map<string, Set<string>>();
-  intendDraw(n: number, f: string, leftOut: Set<string>, shown?: unknown): void {
+  /** intent n's draw: (field) -> the seals of the copies the phone held then (P-cap reads it). */
+  drawSeals = new Map<string, Set<unknown>>();
+  intendDraw(n: number, f: string, leftOut: Set<string>, shown?: unknown, seals?: unknown[]): void {
     this.drawOf.set(`${n}|${f}`, leftOut);
+    if (seals) this.drawSeals.set(`${n}|${f}`, new Set(seals));
     if (shown !== undefined) this.drawnAt.set(`${n}|${f}`, new Set((Array.isArray(shown) ? shown : [shown]).filter((v): v is string => typeof v === 'string' && !!v)));
   }
 
@@ -337,15 +340,9 @@ export class SealKeel {
       const drawnHere = exact !== undefined && exact >= 0 ? this.drawnAt.get(`${exact}|${f}`) : undefined;
       if (drawnHere ? drawnHere.has(x) : this.drawn.get(k)?.has(x)) return;
       if (this.ownerRemoved.has(`${k}|${x}`)) return;
-      // Past SEAL_HOLDS keel's seal names only some of what its copy left out: an unnamed id is written
-      // as before the seal, so its loss is keel's rule, never the phone's.
-      if (this.unnamed(id, seal, `${f}:${x}`)) {
-        this.violations.push({ rule: 'P-cap', key: k, what: `${x} ${what} (left out, past the seal's ${SEAL_HOLDS})` });
-        return;
-      }
       // The seal's class: x was left out of a copy the phone held when it drew the value sent (its
       // edit's own draw when the sent value names one edit; else any draw of the field).
-      const n =this.firstIntent.get(`${SealKeel.key(id, sf)}|${JSON.stringify(sent[sf] ?? null)}`);
+      const n = this.firstIntent.get(`${SealKeel.key(id, sf)}|${JSON.stringify(sent[sf] ?? null)}`);
       const own = n !== undefined ? this.drawOf.get(`${n}|${f}`) : undefined;
       // An id the conflict screen showed before Keep mine dropped it is the person's choice over a copy
       // that never held it (Keep mine keeps only what the row's own copy left out): P-late.
@@ -356,6 +353,15 @@ export class SealKeel {
       // P-card: left out of the row's own copy, then shown under "Changed elsewhere" before Keep mine
       // dropped it (what Keep mine under the 412 copy's seal would cost).
       const card = sealClass && shown && own?.has(x);
+      // Past SEAL_HOLDS keel's seal names only some of what its copy left out: an unnamed id is written
+      // as before the seal, so its loss is keel's rule, never the phone's. Decided after P and PK have
+      // looked, and only under the seal of a copy the phone held at the draw: a wrong seal is never
+      // excused by its own cap.
+      const drawSeals = n !== undefined ? this.drawSeals.get(`${n}|${f}`) : undefined;
+      if (sealClass && this.unnamed(id, seal, `${f}:${x}`) && (!drawSeals || drawSeals.has(seal))) {
+        this.violations.push({ rule: 'P-cap', key: k, what: `${x} ${what} (left out, past the seal's ${SEAL_HOLDS})` });
+        return;
+      }
       this.violations.push({ rule: card ? 'P-card' : sealClass ? 'P' : 'P-late', key: k, what: `${x} ${what}` });
     };
     for (const f of Object.keys(MULTI[old.type] ?? {})) {

@@ -192,12 +192,15 @@ interface Sheet {
   lo: Set<string>;
   /** The link ids the sheet showed (a Pin's type sheet shows the pair's target). */
   drew: unknown;
+  /** The seals of the copies the phone held as the sheet opened. */
+  seals: unknown[];
 }
 
-/** One draw's record for P: what the copies left out, and what was shown. */
+/** One draw's record for P: what the copies left out, what was shown, and the copies' seals. */
 interface Draw {
   lo: Set<string>;
   drew: unknown;
+  seals: unknown[];
 }
 
 function fmtRow(r: Row): string {
@@ -257,7 +260,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
       keel.intend(eid, f, v, n);
       const lf = f === 'element_type' ? 'element_id' : f;
       const d = drawCtx ?? planDraws.get(`${eid}.${lf}`);
-      if (d) keel.intendDraw(n, lf, d.lo, d.drew);
+      if (d) keel.intendDraw(n, lf, d.lo, d.drew, d.seals);
     }
     drawCtx = null;
     if (trace) log.push(`    edit#${n}(${eid}, ${JSON.stringify(values)}, seal=${seal ?? 'null'})`);
@@ -280,8 +283,8 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
   const cards: string[] = [];
 
   // For P's class: the seals of every copy the phone holds of the element as it draws a field.
-  const noteCopies = (eid: string, f: string): Set<string> =>
-    keel.noteLeftOut(eid, f, [s.serverCopy(eid)?.left_out_seal, ...s.outbox.filter((r) => r.id === eid).map((r) => r.base?.left_out_seal)]);
+  const copySeals = (eid: string): unknown[] => [s.serverCopy(eid)?.left_out_seal, ...s.outbox.filter((r) => r.id === eid).map((r) => r.base?.left_out_seal)];
+  const noteCopies = (eid: string, f: string): Set<string> => keel.noteLeftOut(eid, f, copySeals(eid));
 
   const openSheet = (eid: string, f: string): Sheet | null => {
     // As the app's sheets do: the values from the view as the sheet opens, never the page as last drawn
@@ -290,7 +293,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
     if (!el) return null;
     const start = el[f];
     const drew = LINKS.has(f) ? start : f === 'element_type' ? el.element_id : undefined;
-    const sh: Sheet = { id: eid, f, start, base: s.serverCopy(eid), seal: s.writeSeal(eid, f), lo: new Set(), drew };
+    const sh: Sheet = { id: eid, f, start, base: s.serverCopy(eid), seal: s.writeSeal(eid, f), lo: new Set(), drew, seals: copySeals(eid) };
     if (LINKS.has(f)) keel.draw(eid, f, start);
     keel.showValue(eid, f, start);
     sh.lo = noteCopies(eid, f === 'element_type' ? 'element_id' : f);
@@ -327,7 +330,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
       value = text ?? `p${i}${st.bad ? ' BAD' : ''}`;
     }
     try {
-      drawCtx = { lo: sh.lo, drew: sh.drew };
+      drawCtx = { lo: sh.lo, drew: sh.drew, seals: sh.seals };
       await s.edit(sh.id, { [sh.f]: value }, sh.base, sh.seal);
     } catch (e) {
       if (trace) log.push(`    edit threw: ${(e as Error).message}`);
@@ -421,7 +424,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
           if (w.op !== 'edit') continue;
           for (const f of Object.keys(w.values)) {
             keel.showValue(w.id, f, s.get(w.id)?.[f]);
-            if (LINKS.has(f)) keel.draw(w.id, f, s.get(w.id)?.[f]), planDraws.set(`${w.id}.${f}`, { lo: noteCopies(w.id, f), drew: s.get(w.id)?.[f] });
+            if (LINKS.has(f)) keel.draw(w.id, f, s.get(w.id)?.[f]), planDraws.set(`${w.id}.${f}`, { lo: noteCopies(w.id, f), drew: s.get(w.id)?.[f], seals: copySeals(w.id) });
           }
         }
         plan = { plan: fixPlan(planned.writes), notes: [], step: 0 };
