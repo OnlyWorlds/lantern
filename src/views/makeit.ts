@@ -61,7 +61,7 @@ export function makeFromNoteSheet(s: WorldSession, note: OwElement): void {
       try {
         const id = await s.create(kind, valuesFromNote(note));
         // Filed, not deleted, as a sort files it: the note keeps the words it came from.
-        if (s.get(note.id)) await s.edit(note.id, { supertype: SORTED }, s.serverCopy(note.id));
+        if (s.get(note.id)) await s.edit(note.id, { supertype: SORTED }, s.serverCopy(note.id), s.writeSeal(note.id, 'supertype'));
         close();
         go(`#/w/${s.id}/e/${id}?fill`);
       } catch (ex) {

@@ -224,11 +224,13 @@ export type Write =
   | { op: 'create'; key: string; type: string; values: Record<string, unknown>; id?: string; idempotencyKey?: string }
   /** `base`: keel's copy when the plan was fixed. The edit is judged against it, so a change made
    * elsewhere before a late Finish writing is a conflict, never overwritten (the merge gate). */
-  | { op: 'edit'; id: string; values: Record<string, unknown>; base?: OwElement };
+  | { op: 'edit'; id: string; values: Record<string, unknown>; base?: OwElement; seal?: string | null };
 
 /** What the plan reads beside the view: keel's copy now, and whether a change to an element waits on the person. */
 export interface PlanContext {
   base?: (id: string) => OwElement | undefined;
+  /** The seal each planned field is drawn under (the session's writeSeal), read as the plan is fixed. */
+  seal?: (id: string, field: string) => string | null;
   waitsOnYou?: (id: string) => boolean;
 }
 
@@ -403,7 +405,19 @@ export function planWrites(
   }
   for (const id of order) {
     const base = ctx.base?.(id);
-    writes.push({ op: 'edit', id, values: working.get(id)!, ...(base ? { base } : {}) });
+    const values = working.get(id)!;
+    if (!ctx.seal) {
+      writes.push({ op: 'edit', id, values, ...(base ? { base } : {}) });
+      continue;
+    }
+    // A write sends one seal: fields drawn under two seals are two writes, in the order first met.
+    const bySeal = new Map<string | null, Record<string, unknown>>();
+    for (const [f, v] of Object.entries(values)) {
+      const sl = ctx.seal(id, f);
+      if (!bySeal.has(sl)) bySeal.set(sl, {});
+      bySeal.get(sl)![f] = v;
+    }
+    for (const [sl, part] of bySeal) writes.push({ op: 'edit', id, values: part, ...(base ? { base } : {}), seal: sl });
   }
   return { writes, skipped };
 }

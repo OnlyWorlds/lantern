@@ -15,9 +15,9 @@ import { deletedText, savedText } from '../sheetwords';
 
 const SHORT_TEXT = new Set(['name', 'supertype', 'subtype']);
 
-async function save(s: WorldSession, el: OwElement, values: Record<string, unknown>, close: () => void, base: OwElement | undefined): Promise<void> {
+async function save(s: WorldSession, el: OwElement, values: Record<string, unknown>, close: () => void, base: OwElement | undefined, seal: string | null): Promise<void> {
   try {
-    const replaced = await s.edit(el.id, values, base);
+    const replaced = await s.edit(el.id, values, base, seal);
     close();
     const said = savedText('Saved.', s.sendSituation(), replaced, true);
     if (said) toast(said);
@@ -33,7 +33,11 @@ function actions(close: () => void, saveLabel = 'Save'): { row: HTMLElement; ok:
   return { row: h('div', { class: 'row-gap' }, cancel, ok), ok };
 }
 
-export function editField(s: WorldSession, el: OwElement, field: string): void {
+export function editField(s: WorldSession, drawn: OwElement, field: string): void {
+  // The sheet's values and its seal come from one synchronous read as it opens, never from the
+  // page's element as last drawn (a held redraw can leave it older than the outbox).
+  const el = s.get(drawn.id) ?? drawn;
+  const seal = s.writeSeal(el.id, field);
   // A custom field has no schema: its value says what it is (a number stays a number).
   const custom = isCustomField(field);
   if (custom && (isProfileField(field) || !customEditable(el[field] ?? ''))) return;
@@ -49,7 +53,7 @@ export function editField(s: WorldSession, el: OwElement, field: string): void {
   // without a conflict.
   const base = s.serverCopy(el.id);
   if (info.type === 'single_link' || info.type === 'multi_link') {
-    linkSheet(s, el, field, info.type === 'multi_link', info.target ?? '', base);
+    linkSheet(s, el, field, info.type === 'multi_link', info.target ?? '', base, seal);
     return;
   }
   sheet((close) => {
@@ -99,7 +103,7 @@ export function editField(s: WorldSession, el: OwElement, field: string): void {
           v = n;
         }
       }
-      void save(s, el, { [field]: v }, close, base);
+      void save(s, el, { [field]: v }, close, base, seal);
     });
     if (!custom) return [h('h2', null, fieldLabel(field)), form];
     // A custom field goes as Atlas removes one: an explicit null, so the next read cannot bring it back.
@@ -112,7 +116,7 @@ export function editField(s: WorldSession, el: OwElement, field: string): void {
         remove.textContent = `Remove ${fieldLabel(field).toLowerCase()} and its value`;
         return;
       }
-      void save(s, el, { [field]: null }, close, base);
+      void save(s, el, { [field]: null }, close, base, seal);
     });
     return [h('h2', null, fieldLabel(field)), form, remove];
   }, fieldLabel(field));
@@ -121,6 +125,8 @@ export function editField(s: WorldSession, el: OwElement, field: string): void {
 /** A field of the world maker's own, named on the phone (Atlas's rule: "mood" is stored as x_mood). */
 export function addFieldSheet(s: WorldSession, el: OwElement): void {
   const base = s.serverCopy(el.id);
+  // A new field is one no row holds: the copy's seal, read as the sheet opens (no row holds the empty name).
+  const seal = s.writeSeal(el.id, '');
   // The names this world already uses come first, so "Mood" here is the same field as "Mood" there.
   // A suggestion is the key it names (shadow_ included): picked, it is that field, never a new x_ one
   // Two keys with one label offer the x_ one.
@@ -155,13 +161,13 @@ export function addFieldSheet(s: WorldSession, el: OwElement): void {
         err.textContent = problem;
         return;
       }
-      void save(s, el, { [key]: value.value }, close, base);
+      void save(s, el, { [key]: value.value }, close, base, seal);
     });
     return [h('h2', null, 'Add a field'), form];
   }, 'Add a field');
 }
 
-function linkSheet(s: WorldSession, el: OwElement, field: string, multi: boolean, target: string, base: OwElement | undefined): void {
+function linkSheet(s: WorldSession, el: OwElement, field: string, multi: boolean, target: string, base: OwElement | undefined, seal: string | null): void {
   const start = el[field];
   let chosen: string[] = multi ? (Array.isArray(start) ? start.map(String) : []) : typeof start === 'string' ? [start] : [];
   sheet((close) => {
@@ -210,7 +216,7 @@ function linkSheet(s: WorldSession, el: OwElement, field: string, multi: boolean
               renderCurrent();
               renderResults();
             } else {
-              void save(s, el, { [field]: x.id }, close, base);
+              void save(s, el, { [field]: x.id }, close, base, seal);
             }
           });
           return b;
@@ -225,7 +231,7 @@ function linkSheet(s: WorldSession, el: OwElement, field: string, multi: boolean
     const form = h('form', { class: 'stack' }, h('label', { class: 'search' }, icon('search', 20), input), results, row);
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      void save(s, el, { [field]: multi ? chosen : null }, close, base);
+      void save(s, el, { [field]: multi ? chosen : null }, close, base, seal);
     });
     if (!multi && !chosen.length) ok.style.display = 'none';
     return [h('h2', null, fieldLabel(field)), current, form];
@@ -239,6 +245,7 @@ function linkSheet(s: WorldSession, el: OwElement, field: string, multi: boolean
  */
 export function pictureSheet(s: WorldSession, el: OwElement, has: boolean): void {
   const base = s.serverCopy(el.id);
+  const seal = s.writeSeal(el.id, 'image_url');
   sheet((close) => {
     const err = h('p', { class: 'error', role: 'alert' });
     const done = (text: string, replaced: boolean) => {
@@ -250,7 +257,7 @@ export function pictureSheet(s: WorldSession, el: OwElement, has: boolean): void
       (photo) => {
         // Shrinking a big photo takes a moment: a sheet closed meanwhile was a no.
         if (!picker.row.isConnected) return;
-        s.edit(el.id, {}, base, photo).then(
+        s.edit(el.id, {}, base, seal, photo).then(
           (replaced) => done('Picture saved.', replaced),
           (e) => (err.textContent = errorText(e)),
         );
@@ -261,7 +268,7 @@ export function pictureSheet(s: WorldSession, el: OwElement, has: boolean): void
       ? (() => {
           const b = h('button', { class: 'btn btn-quiet', type: 'button', style: 'align-self:center' }, 'Remove the picture');
           b.addEventListener('click', () => {
-            s.edit(el.id, { image_url: '' }, base).then(
+            s.edit(el.id, { image_url: '' }, base, seal).then(
               (replaced) => done('Picture removed.', replaced),
               (e) => (err.textContent = errorText(e)),
             );

@@ -123,6 +123,13 @@ describe('a stub is stored as a stub (rule 1)', () => {
     expect(s.get(KID)?.friends).toEqual([ANA]);
     expect(s.isStub(KID)).toBe(false);
   });
+
+  it("a stub holds no seal: keel's seal rides a body served whole (folder format 0.3.29)", async () => {
+    const { stubShape } = await import('../src/knownof');
+    const stub = stubShape({ ...ANA_WHOLE, left_out_seal: 'S1' } as never);
+    expect(stub.known_of).toBe(true);
+    expect(stub).not.toHaveProperty('left_out_seal');
+  });
 });
 
 describe("a change of shape, the stamp unmoved (rules 4 and 5)", () => {

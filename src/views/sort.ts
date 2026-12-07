@@ -36,6 +36,8 @@ interface Kept {
   /** Once Write is tapped: the writes, fixed, and how many are done, so a retry resumes and never writes twice. */
   plan?: Write[];
   step?: number;
+  /** 2: the plan's writes carry their seals; a plan without it (an older build's) runs its writes with none. */
+  v?: number;
   /** The photos were not read (refused, or unreadable to the model): this sort used the notes' words. */
   wordsOnly?: boolean;
   /** Elements the notes touched that the slice held back from keel's AI: hidden, and proposed. */
@@ -404,6 +406,8 @@ export function sortView(s: WorldSession): View {
           // Each edit is judged against keel's copy as the plan was fixed, however late it is finished.
           base: (id) => s.serverCopy(id),
           waitsOnYou: (id) => [...s.pending(id).values()].some((r) => r.state === 'needs-you' || r.state === 'gone'),
+          // Each planned field's seal, read in the same turn as its value and base.
+          seal: (id, field) => s.writeSeal(id, field),
         });
       } catch {
         toast('A ticked card could not be read. Untick it and write the rest.');
@@ -415,7 +419,7 @@ export function sortView(s: WorldSession): View {
       }
       // The plan's ids live in the kept sort: if the phone will not keep it, a reload would make
       // everything again, so nothing starts.
-      if (!writeKept(s.id, { ...kept, plan: fixPlan(plan.writes), step: 0 })) {
+      if (!writeKept(s.id, { ...kept, plan: fixPlan(plan.writes), step: 0, v: 2 })) {
         toast('This phone would not keep the plan, so nothing was written. Free some space and try again.');
         return;
       }

@@ -28,11 +28,12 @@ export async function runWrites(s: WorldSession, k: WriteRun, save: () => void):
       // Removed elsewhere since the plan was fixed: nothing left to add to; the rest goes on.
       else if (!s.get(w.id)) gone++;
       // Judged against keel's copy when the plan was fixed, so a change made since is a conflict.
-      else await s.edit(w.id, w.values, w.base ?? s.serverCopy(w.id));
+      // The seal read as the plan was fixed; a plan an older build kept has none, and sends none.
+      else await s.edit(w.id, w.values, w.base ?? s.serverCopy(w.id), w.seal ?? null);
     } else {
       // The notes are filed, not deleted: every written row points at its note.
       const id = k.notes[i - k.plan.length];
-      if (s.get(id)) await s.edit(id, { supertype: SORTED }, s.serverCopy(id));
+      if (s.get(id)) await s.edit(id, { supertype: SORTED }, s.serverCopy(id), s.writeSeal(id, 'supertype'));
     }
     k.step = i + 1;
     save();

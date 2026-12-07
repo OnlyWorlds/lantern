@@ -17,6 +17,15 @@ export const KNOWN_OF_KEPT_KEYS: readonly string[] = [
 /** Who wrote it: null on every stub keel serves (the SDK's `known_of` doc), so never kept on one, whatever a file held. */
 const AUTHOR_KEYS: readonly string[] = ['created_by', 'changed_by', 'changed_via'];
 
+/** keel's seal on a body served with ids left out (folder format 0.3.29): kept with its values, sent back with a write of them. */
+export const LEFT_OUT_SEAL = 'left_out_seal';
+
+/** The seal of a copy, or none. */
+export function sealOf(el: OwElement | undefined): string | undefined {
+  const s = el ? (el as Record<string, unknown>)[LEFT_OUT_SEAL] : undefined;
+  return typeof s === 'string' && s !== '' ? s : undefined;
+}
+
 /**
  * Rule 1: a stub as it is, `known_of: true`, the kept keys and the fields keel shares on a stub
  * (PR 117: a Character's physicality, height, weight, species and reputation, from a
@@ -27,7 +36,7 @@ const AUTHOR_KEYS: readonly string[] = ['created_by', 'changed_by', 'changed_via
 export function stubShape(el: OwElement): OwElement {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(el)) {
-    if (AUTHOR_KEYS.includes(k)) continue;
+    if (AUTHOR_KEYS.includes(k) || k === LEFT_OUT_SEAL) continue; // a seal rides a body served whole, never a stub
     if (KNOWN_OF_KEPT_KEYS.includes(k) || !isEmptyValue(v)) out[k] = v;
   }
   out.known_of = true;

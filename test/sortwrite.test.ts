@@ -202,6 +202,25 @@ describe('the write run', () => {
     expect(keel.els.get(N)!.supertype).toBe('Sorted');
     expect(s.outbox.length).toBe(0);
   });
+
+  it("each planned edit keeps the seal read as the plan was fixed, the note's filing reads its own; a plan from the previous build sends none", async () => {
+    keel.put({ id: A, type: 'character', name: 'Ada', description: 'Ada.', left_out_seal: 'S1' });
+    keel.put({ id: N, type: 'narrative', name: 'note', supertype: 'Unsorted', description: 'x', left_out_seal: 'SN' });
+    const s = await world(false);
+    await s.pull();
+    const p = planWrites([{ key: '0', row: addToA('A brewer.') }], (id) => s.get(id), new Set([A]), { ...ctxOf(s), seal: (id, f) => s.writeSeal(id, f) });
+    expect(p.writes[0]).toMatchObject({ op: 'edit', id: A, seal: 'S1' });
+    // The copy moves on before the plan is run: the plan's write keeps the seal it was fixed with.
+    keel.put({ ...keel.els.get(A)!, name: 'Ada Vell', left_out_seal: 'S2' });
+    await s.pull();
+    await runWrites(s, { plan: fixPlan(p.writes), notes: [N] }, () => {});
+    expect(s.outbox.filter((r) => r.id === A).map((r) => r.seal)).toEqual(['S1']);
+    expect(s.outbox.filter((r) => r.id === N).map((r) => r.seal)).toEqual(['SN']);
+    // The previous build kept its plan with no seal on a write: it runs with none.
+    const old = { op: 'edit' as const, id: A, values: { name: 'Ada of Tharn' }, base: s.serverCopy(A) };
+    await runWrites(s, { plan: [old], notes: [] }, () => {});
+    expect(s.outbox.filter((r) => r.id === A).map((r) => r.seal)).toEqual(['S1', null]);
+  });
 });
 
 describe('what a row may write, and what the slice sends', () => {

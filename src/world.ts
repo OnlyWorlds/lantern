@@ -27,7 +27,7 @@ import { hostRefusalText, isHostRefusal } from './hostrefusal';
 import { holdSends, holdsSends, MAX_WAIT_S, readWait, tryAfterText, WaitSaid, waitScope, type SendWait, type WaitingState, type WaitScope } from './sendwait';
 import { calendarOf, clockFrom } from './time';
 import { chooseCalendar, chosenCalendar } from './calendarpick';
-import { fromWire, isKnownOf, KNOWN_OF_REFUSAL } from './knownof';
+import { fromWire, isKnownOf, KNOWN_OF_REFUSAL, LEFT_OUT_SEAL, sealOf } from './knownof';
 import { isRoomElement, roomShown, setRoomShown } from './room';
 import { aidsShown, isReadingAid, readAids, setAidsShown, type AidsRead } from './aids';
 import { isProposed } from './review';
@@ -82,11 +82,20 @@ function sameValue(a: unknown, b: unknown): boolean {
   return JSON.stringify(norm(a)) === JSON.stringify(norm(b));
 }
 
+/** A generic pair's columns (keel's generic_pairs): a seal names the id, a write of the type alone keeps the pair. */
+const PAIR_PARTNER: Record<string, string> = { element_type: 'element_id', element_id: 'element_type' };
+
 /** The 412 rule: the server's copy moved, but did it move on a field this edit touches? */
 export function movedFields(row: OutboxRow, current: OwElement): string[] {
   const base = (row.base ?? {}) as Record<string, unknown>;
   // A field that already holds my value is no conflict (my send landed, its answer was lost).
-  return Object.keys(row.values).filter((f) => !sameValue(base[f], current[f]) && !sameValue(row.values[f], current[f]));
+  // A generic pair is one link to keel (its type alone sent keeps or moves the pair whole): a write of
+  // one column is also moved when the other column moved.
+  return Object.keys(row.values).filter((f) => {
+    if (!sameValue(base[f], current[f]) && !sameValue(row.values[f], current[f])) return true;
+    const p = PAIR_PARTNER[f];
+    return !!p && !(p in row.values) && !sameValue(base[p], current[p]);
+  });
 }
 
 const sessions = new Map<string, Promise<WorldSession>>();
@@ -1031,12 +1040,31 @@ export class WorldSession {
   }
 
   /**
+   * The seal (keel's `left_out_seal`) an edit of `field` is drawn under: the seal of the newest row the
+   * view lays over that holds the field (a generic pair's two columns count as one field), since the
+   * value shown came from that row's copy; for a field no such row holds, the copy's. Read
+   * synchronously, beside the values a sheet or a plan draws, never across an await.
+   */
+  writeSeal(id: string, field: string): string | null {
+    const partner = PAIR_PARTNER[field];
+    let newest: OutboxRow | undefined;
+    for (const r of this.outbox) {
+      if (r.id !== id || r.op === 'delete' || (r.state === 'refused' && !r.keepsText)) continue;
+      const holds = field in r.values || (!!partner && partner in r.values) || (field === 'image_url' && !!r.photo);
+      if (holds && (!newest || (r.seq ?? 0) > (newest.seq ?? 0))) newest = r;
+    }
+    if (newest) return newest.seal ?? null;
+    return sealOf(this.truth.get(id)) ?? null;
+  }
+
+  /**
    * An edit: saved to the outbox first, shown at once, sent when it can be. `baseAtOpen` is the
    * server's copy when the user started the edit: a change that arrived since then is a conflict
-   * for the 412 rule to judge, never a silent base.
+   * for the 412 rule to judge, never a silent base. `seal` is `writeSeal`, read when the sheet
+   * opened or the plan was fixed, and fixed on the row it makes.
    */
   /** Returns true when it took the place of a change OnlyWorlds refused (the screens say so). */
-  async edit(id: string, values: Record<string, unknown>, baseAtOpen?: OwElement, photo?: Blob): Promise<boolean> {
+  async edit(id: string, values: Record<string, unknown>, baseAtOpen: OwElement | undefined, seal: string | null, photo?: Blob): Promise<boolean> {
     await this.mayWrite();
     // A stub's empties are not its values (a world file can bring one into a world you can write).
     if (this.isStub(id)) throw new Error(KNOWN_OF_REFUSAL);
@@ -1052,8 +1080,12 @@ export class WorldSession {
     }
     // The element's row the web host refused, wherever it sits: this edit merges into it and sends it
     // again, with any edits queued behind it folded in first (all in memory before any await, so an
-    // edit saved meanwhile meets one consistent outbox).
-    const hostRow = this.outbox.find((r) => r.id === id && r.state === 'refused' && r.keepsText);
+    // edit saved meanwhile meets one consistent outbox). The edit joins a row only when the row holds
+    // the seal the sheet or the plan read beside its values, since a row sends one seal with all of them.
+    const sealNow = seal ?? null;
+    const same = (r: OutboxRow) => (r.seal ?? null) === sealNow;
+    const hostAny = this.outbox.find((r) => r.id === id && r.state === 'refused' && r.keepsText);
+    const hostRow = hostAny && same(hostAny) ? hostAny : undefined;
     const taken = hostRow ? this.foldBehind(hostRow) : [];
     // This edit's own picture is the newest: an older picture refused on its own goes with it, or its
     // Try again would land it after this one.
@@ -1073,39 +1105,85 @@ export class WorldSession {
       this.outbox = this.outbox.filter((r) => !replaced.includes(r));
       taken.push(...replaced);
     }
-    // Otherwise only the element's last row takes an edit, and only while it waits: an older row put
-    // back to waiting (a 412 retry) must never carry a newer value ahead of rows behind it.
-    const last = this.lastRowFor(id);
-    const open = hostRow ?? (last?.state === 'waiting' ? last : undefined);
-    if (open) {
-      if (hostRow) {
-        hostRow.state = 'waiting';
-        hostRow.error = undefined;
-        hostRow.keepsText = undefined;
+    const puts: OutboxRow[] = [];
+    let rest: Record<string, unknown> = values;
+    let restPhoto = photo;
+    if (hostAny) {
+      // On every edit of the element, whatever its seal: a field that a row after the host-refused row
+      // will hold (a later row holds it, or this edit sends it past the host row) is struck from the
+      // host row, since that later row overwrites it anyway, so a fixed refusal always goes. The host
+      // row then takes only the edit's fields no later row holds, and only when its seal is the edit's.
+      // A host row the strike leaves empty goes; one the strike or the edit changed is sent again.
+      const host = hostAny;
+      const later = this.outbox.filter((r) => r.id === id && r !== host && (r.seq ?? 0) > (host.seq ?? 0));
+      const heldLater = new Set(later.flatMap((r) => [...Object.keys(r.values), ...(r.photo ? ['image_url'] : [])]));
+      const mine: Record<string, unknown> = {};
+      rest = {};
+      for (const [f, v] of Object.entries(values)) (hostRow && !heldLater.has(f) ? mine : rest)[f] = v;
+      const minePhoto = photo && hostRow && !heldLater.has('image_url') ? photo : undefined;
+      restPhoto = photo && !minePhoto ? photo : undefined;
+      const past = new Set([...heldLater, ...Object.keys(rest), ...(restPhoto ? ['image_url'] : [])]);
+      let changed = false;
+      for (const f of Object.keys(host.values)) {
+        if (past.has(f)) {
+          delete host.values[f];
+          changed = true;
+        }
       }
-      mergeInto(open, values, photo);
-      await db.putOutboxRowFolding(this.id, open, taken.map((r) => r.seq!));
-    } else {
-      const el = this.view.get(id);
-      if (!el) throw new Error('That element is not on this phone.');
-      // A row for this element still in the outbox (being sent, a create not landed, a conflict):
-      // this edit follows it, and its base is the server's copy at the moment it is sent.
-      const behind = this.outbox.some((r) => r.id === id);
-      const base = behind ? undefined : baseAtOpen ?? this.truth.get(id);
-      const row: OutboxRow = {
-        op: behind || base ? 'patch' : 'create',
-        type: el.type,
-        id,
-        base,
-        lateBase: behind || undefined,
-        values,
-        photo,
-        state: 'waiting',
-        createdAt: new Date().toISOString(),
-      };
-      // The new row and the refused rows it replaces, in one transaction.
-      row.seq = await db.putOutboxRowFolding(this.id, row, taken.map((r) => r.seq!));
-      this.outbox.push(row);
+      if (host.photo && past.has('image_url')) {
+        delete host.photo;
+        changed = true;
+      }
+      if (Object.keys(mine).length || minePhoto) {
+        mergeInto(host, mine, minePhoto);
+        changed = true;
+      }
+      if (changed) {
+        host.state = 'waiting';
+        host.error = undefined;
+        host.keepsText = undefined;
+      }
+      if (host.op === 'patch' && !Object.keys(host.values).length && !host.photo) {
+        this.outbox = this.outbox.filter((r) => r !== host);
+        taken.push(host);
+      } else if (changed) puts.push(host);
+    }
+    let made: OutboxRow | undefined;
+    if (Object.keys(rest).length || restPhoto) {
+      // Otherwise only the element's last row takes an edit, and only while it waits and holds the
+      // same seal: an older row put back to waiting (a 412 retry) must never carry a newer value ahead
+      // of rows behind it.
+      const last = this.lastRowFor(id);
+      if (last && last !== hostAny && last.state === 'waiting' && same(last)) {
+        mergeInto(last, rest, restPhoto);
+        puts.push(last);
+      } else {
+        const el = this.view.get(id);
+        if (!el) throw new Error('That element is not on this phone.');
+        // A row for this element still in the outbox (being sent, a create not landed, a conflict):
+        // this edit follows it, and its base is the server's copy at the moment it is sent.
+        const behind = this.outbox.some((r) => r.id === id);
+        const base = behind ? undefined : baseAtOpen ?? this.truth.get(id);
+        made = {
+          op: behind || base ? 'patch' : 'create',
+          type: el.type,
+          id,
+          base,
+          lateBase: behind || undefined,
+          seal: sealNow,
+          values: rest,
+          photo: restPhoto,
+          state: 'waiting',
+          createdAt: new Date().toISOString(),
+        };
+        puts.push(made);
+      }
+    }
+    // The rows written and the rows folded, replaced or emptied, in one transaction.
+    const seqs = await db.putOutboxRowsFolding(this.id, puts, taken.map((r) => r.seq!));
+    if (made) {
+      made.seq = seqs[puts.indexOf(made)];
+      this.outbox.push(made);
     }
     this.rebuild();
     this.emit();
@@ -1145,6 +1223,8 @@ export class WorldSession {
       id,
       values,
       idempotencyKey: fixed?.idempotencyKey ?? uuid7(),
+      // A create sends no seal (keel ignores one); every row this build makes carries the key.
+      seal: null,
       photo,
       state: 'waiting',
       tried: false,
@@ -1215,6 +1295,7 @@ export class WorldSession {
       type: el.type,
       id,
       name: typeof el.name === 'string' ? el.name : undefined,
+      seal: null,
       values: {},
       state: 'waiting',
       createdAt: new Date().toISOString(),
@@ -1343,6 +1424,8 @@ export class WorldSession {
               type: row.type,
               id: row.id,
               lateBase: true,
+              // A picture split off keeps its row's seal.
+              seal: row.seal ?? null,
               values: {},
               photo: row.photo,
               state: 'refused',
@@ -1380,7 +1463,9 @@ export class WorldSession {
       if (row.op === 'create') {
         el = await c.create(row.type, { ...row.values, id: row.id }, { idempotencyKey: row.idempotencyKey });
       } else {
-        el = await c.patch(row.type, row.id, row.values, { ifMatch: row.base?.change_seq });
+        // The seal of the copy this edit was made on goes with it; a 412's new base never replaces it.
+        const body = row.seal ? { ...row.values, [LEFT_OUT_SEAL]: row.seal } : row.values;
+        el = await c.patch(row.type, row.id, body, { ifMatch: row.base?.change_seq });
       }
       await this.settle(row, el);
       return false;
@@ -1595,6 +1680,8 @@ export class WorldSession {
     const taken: OutboxRow[] = [];
     for (const r of after) {
       if (r.op !== 'patch' || r.state !== 'waiting') continue;
+      // An edit made on another copy keeps its own seal, and every row after it keeps its place.
+      if ((r.seal ?? null) !== (row.seal ?? null)) break;
       if (r.photo || 'image_url' in r.values) {
         for (const p of after) if ((p.seq ?? 0) < (r.seq ?? 0) && isLonePicture(p) && !taken.includes(p)) taken.push(p);
       }
@@ -1761,7 +1848,7 @@ export class WorldSession {
     const values: Record<string, unknown> = {};
     for (const [k, v] of Object.entries({ ...base, ...row.values })) {
       // keel's own record of the old element (who wrote it, through which door) is not the new one's (the S523 gate's S2).
-      if (['id', 'type', 'change_seq', 'created_at', 'updated_at', 'created_by', 'changed_by', 'changed_via', 'changed_client', 'doors'].includes(k)) continue;
+      if (['id', 'type', 'change_seq', 'created_at', 'updated_at', 'created_by', 'changed_by', 'changed_via', 'changed_client', 'doors', LEFT_OUT_SEAL].includes(k)) continue;
       if (!isEmptyValue(v)) values[k] = v;
     }
     await this.drop(row);

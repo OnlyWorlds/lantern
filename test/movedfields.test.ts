@@ -22,3 +22,21 @@ describe('movedFields: a multi-link compared as a set', () => {
     expect(movedFields(row({ characters: ['a'] }, { characters: ['a', 'b'] }), el({ characters: ['a', 'z'] }))).toEqual(['characters']);
   });
 });
+
+describe("movedFields: a Pin's pair is one link", () => {
+  it('a type written alone moved when its target moved elsewhere', () => {
+    const base = { element_type: 'location', element_id: 'l2' };
+    expect(movedFields(row(base, { element_type: 'character' }), el({ element_type: 'location', element_id: 'l3' }))).toEqual(['element_type']);
+    expect(movedFields(row(base, { element_id: 'l4' }), el({ element_type: 'character', element_id: 'l2' }))).toEqual(['element_id']);
+  });
+
+  it('nothing of the pair moved elsewhere: no conflict', () => {
+    const base = { element_type: 'location', element_id: 'l2' };
+    expect(movedFields(row(base, { element_type: 'character' }), el({ ...base, name: 'moved' }))).toEqual([]);
+  });
+
+  it('both columns written: each judged on its own', () => {
+    const base = { element_type: 'location', element_id: 'l2' };
+    expect(movedFields(row(base, { element_type: 'location', element_id: 'l4' }), el({ element_type: 'location', element_id: 'l3' }))).toEqual(['element_id']);
+  });
+});

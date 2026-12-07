@@ -159,6 +159,29 @@ describe('planWrites', () => {
     expect(writes.length).toBe(2);
   });
 
+  it('each edit carries the seal read for its fields as the plan is fixed; fields under two seals are two writes, in the order met', () => {
+    const seal = (id: string, f: string) => (id === 'dotma' && f === 'friends' ? 'S2' : id === 'dotma' ? 'S1' : null);
+    const { writes } = planWrites(
+      [
+        tick({ kind: 'link', source_line: 'x', target: t('dotma'), field: 'location', value_id: 'swoop' }),
+        tick({ kind: 'link', source_line: 'y', target: t('dotma'), field: 'friends', value_id: 'dot' }),
+        tick({ kind: 'add_to', source_line: 'z', target: t('dotma'), field: 'description', value: 'Brews.' }),
+        tick({ kind: 'add_to', source_line: 'w', target: t('pipit'), field: 'description', value: 'Was at the fire.' }),
+      ],
+      get,
+      undefined,
+      { seal },
+    );
+    expect(writes.map((w) => (w.op === 'edit' ? [w.id, Object.keys(w.values), w.seal] : w.op))).toEqual([
+      ['dotma', ['location', 'description'], 'S1'],
+      ['dotma', ['friends'], 'S2'],
+      ['pipit', ['description'], null],
+    ]);
+    // A plan fixed without the read (the previous build's) carries no seal.
+    const old = planWrites([tick({ kind: 'link', source_line: 'x', target: t('dotma'), field: 'location', value_id: 'swoop' })], get);
+    expect(old.writes[0]).not.toHaveProperty('seal');
+  });
+
   it("a make's card edits win: its name and its type", () => {
     const { writes } = planWrites([tick({ kind: 'make', source_line: 'b', proposal: { type: 'Character', name: 'Ember' } }, { name: 'Embers', type: 'collective' })], get);
     expect(writes[0]).toMatchObject({ type: 'collective', values: { name: 'Embers' } });

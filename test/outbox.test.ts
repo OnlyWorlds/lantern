@@ -56,6 +56,8 @@ class FakeKeel {
   /** Runs once while a feed page is in flight, after the page was built (something landing mid-walk). */
   beforePage: (() => Promise<void>) | null = null;
   idem = new Map<string, string>();
+  /** Every write's body as sent. */
+  bodies: { method: string; path: string; body: Record<string, unknown> }[] = [];
   uploads = 0;
   /** keel refuses the picture's ticket (storage_full is a 403, quota_exceeded a 429). */
   refuseTicket: { status: number; code: string } | null = null;
@@ -171,7 +173,10 @@ class FakeKeel {
     const m = path.match(/^\/([a-z]+)\/?([^/]*)\/?$/);
     if (!m) return this.err(404, 'not_found');
     const [, type, id] = m;
-    const body = init.body ? JSON.parse(String(init.body)) : {};
+    const sent = init.body ? JSON.parse(String(init.body)) : {};
+    if (method !== 'GET') this.bodies.push({ method, path, body: sent });
+    // keel's seal is read from a write, never kept as a field (folder format 0.3.29).
+    const { left_out_seal: _seal, ...body } = sent;
     if (method !== 'GET') {
       if (this.gate) await this.gate;
       if (this.nextError) {
@@ -482,7 +487,7 @@ describe('outbox', () => {
     const s = await freshWorld();
     await s.pull();
     const photo = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/webp' });
-    await s.edit('a', {}, s.serverCopy('a'), photo);
+    await s.edit('a', {}, s.serverCopy('a'), null, photo);
     expect(String(s.get('a')?.image_url)).toMatch(/^blob:/);
     expect(s.pending('a').has('image_url')).toBe(true);
     setPin(s.rec, '1234');
@@ -500,7 +505,7 @@ describe('outbox', () => {
     await s.pull();
     const photo = new Blob([new Uint8Array([1])], { type: 'image/webp' });
     await s.edit('a', { image_url: '' }, s.serverCopy('a'));
-    await s.edit('a', {}, s.serverCopy('a'), photo);
+    await s.edit('a', {}, s.serverCopy('a'), null, photo);
     expect(s.outbox.length).toBe(1);
     expect('image_url' in s.outbox[0].values).toBe(false);
     expect(s.outbox[0].photo).toBe(photo);
@@ -520,7 +525,7 @@ describe('outbox', () => {
     await s.pull();
     keel.refuseTicket = { status: 403, code: 'storage_full' };
     const photo = new Blob([new Uint8Array([1])], { type: 'image/webp' });
-    await s.edit('a', {}, s.serverCopy('a'), photo);
+    await s.edit('a', {}, s.serverCopy('a'), null, photo);
     await s.edit('b', { name: 'Bo Vell' });
     const caught = await s.create('narrative', { name: 'A page', supertype: 'Unsorted' }, photo);
     setPin(s.rec, '1234');
@@ -734,6 +739,160 @@ describe('outbox', () => {
     const made = [...keel.els.values()].find((e) => e.name === 'Ada Vell');
     expect(made).toBeTruthy();
     expect(made!.id).not.toBe('a');
+  });
+
+  describe("keel's seal (left_out_seal, folder format 0.3.29)", () => {
+    const patches = (id: string) => keel.bodies.filter((w) => w.method === 'PATCH' && w.path === `/character/${id}`).map((w) => w.body);
+
+    it('an edit sends the seal its sheet read as it opened; a copy with none sends none', async () => {
+      keel.put({ id: 'a', type: 'character', name: 'Ada', left_out_seal: 'S1' });
+      keel.put({ id: 'b', type: 'character', name: 'Bo' });
+      const s = await freshWorld();
+      await s.pull();
+      await s.edit('a', { name: 'Ada Vell' }, s.serverCopy('a'), s.writeSeal('a', 'name'));
+      await s.edit('b', { name: 'Bo Vell' }, s.serverCopy('b'), s.writeSeal('b', 'name'));
+      setPin(s.rec, '1234');
+      await s.flush();
+      expect(patches('a')).toEqual([{ name: 'Ada Vell', left_out_seal: 'S1' }]);
+      expect(patches('b')).toEqual([{ name: 'Bo Vell' }]);
+    });
+
+    it("writeSeal: the newest waiting row that holds the field gives its seal, else the copy's; a pair's two columns are one field", async () => {
+      keel.put({ id: 'a', type: 'character', name: 'Ada', age: 50, left_out_seal: 'S1' });
+      keel.put({ id: 'p', type: 'pin', name: 'P', element_type: 'location', element_id: 'l1', left_out_seal: 'P1' });
+      keel.put({ id: 'c', type: 'character', name: 'Cass' });
+      const s = await freshWorld();
+      await s.pull();
+      await s.edit('a', { name: 'Ada Vell' }, s.serverCopy('a'), s.writeSeal('a', 'name'));
+      await s.edit('p', { element_id: null }, s.serverCopy('p'), s.writeSeal('p', 'element_id'));
+      keel.put({ ...keel.els.get('a')!, age: 51, left_out_seal: 'S2' });
+      keel.put({ ...keel.els.get('p')!, name: 'P2', left_out_seal: 'P2' });
+      await s.pull();
+      expect(s.serverCopy('a')?.left_out_seal).toBe('S2');
+      expect(s.writeSeal('a', 'name')).toBe('S1');
+      expect(s.writeSeal('a', 'age')).toBe('S2');
+      expect(s.writeSeal('p', 'element_type')).toBe('P1');
+      expect(s.writeSeal('p', 'name')).toBe('P2');
+      expect(s.writeSeal('c', 'name')).toBeNull();
+    });
+
+    it('an edit under another seal never joins a waiting row: each row sends its own, a 412 keeping it', async () => {
+      keel.put({ id: 'a', type: 'character', name: 'Ada', age: 50, left_out_seal: 'S1' });
+      const s = await freshWorld();
+      await s.pull();
+      await s.edit('a', { name: 'Ada Vell' }, s.serverCopy('a'), s.writeSeal('a', 'name'));
+      keel.put({ ...keel.els.get('a')!, age: 51, left_out_seal: 'S2' });
+      await s.pull();
+      await s.edit('a', { age: 52 }, s.serverCopy('a'), s.writeSeal('a', 'age'));
+      expect(s.outbox.map((r) => r.seal)).toEqual(['S1', 'S2']);
+      setPin(s.rec, '1234');
+      await s.flush();
+      const sent = patches('a');
+      expect(sent.filter((b) => 'name' in b).every((b) => b.left_out_seal === 'S1')).toBe(true);
+      expect(sent.filter((b) => 'age' in b)).toEqual([{ age: 52, left_out_seal: 'S2' }]);
+      expect(keel.els.get('a')).toMatchObject({ name: 'Ada Vell', age: 52 });
+      expect(s.outbox.length).toBe(0);
+    });
+
+    it('a fix joins the host-refused row under its seal; the fold stops at a row under another seal, which keeps its place', async () => {
+      keel.put({ id: 'a', type: 'character', name: 'Ada', description: 'd', left_out_seal: 'S1' });
+      const s = await freshWorld();
+      await s.pull();
+      setPin(s.rec, '1234');
+      keel.hostBlock = /BAD/;
+      await s.edit('a', { description: 'd BAD' }, s.serverCopy('a'), s.writeSeal('a', 'description'));
+      await s.flush();
+      expect(s.outbox[0]).toMatchObject({ state: 'refused', keepsText: true, seal: 'S1' });
+      keel.put({ ...keel.els.get('a')!, name: 'Ada of Tharn', left_out_seal: 'S2' });
+      await s.pull(true);
+      await s.edit('a', { traits: ['t1'] }, s.serverCopy('a'), s.writeSeal('a', 'traits'));
+      await s.flush();
+      expect(s.outbox.map((r) => [r.state, r.seal])).toEqual([['refused', 'S1'], ['waiting', 'S2']]);
+      await s.edit('a', { description: 'd fixed' }, s.serverCopy('a'), s.writeSeal('a', 'description'));
+      await s.flush();
+      // The fixed row goes first (sent again after keel's 412 on the newer copy), under its own seal.
+      const sent = patches('a');
+      expect(sent.at(-1)).toEqual({ traits: ['t1'], left_out_seal: 'S2' });
+      expect(sent.length).toBeGreaterThan(1);
+      for (const b of sent.slice(0, -1)) expect(b).toEqual({ description: 'd fixed', left_out_seal: 'S1' });
+      expect(s.outbox.length).toBe(0);
+    });
+
+    it("an edit under another seal strikes what it sends from the host-refused row, so a fixed refusal always goes", async () => {
+      keel.put({ id: 'a', type: 'character', name: 'Ada', description: 'd', left_out_seal: 'S1' });
+      const s = await freshWorld();
+      await s.pull();
+      setPin(s.rec, '1234');
+      keel.hostBlock = /BAD/;
+      await s.edit('a', { description: 'd BAD' }, s.serverCopy('a'), s.writeSeal('a', 'description'));
+      await s.flush();
+      keel.put({ ...keel.els.get('a')!, name: 'Ada of Tharn', left_out_seal: 'S2' });
+      await s.pull(true);
+      // Read under the newer copy's seal (a plan fixed then, or a sheet open since): never the refused row's.
+      await s.edit('a', { description: 'd fixed' }, s.serverCopy('a'), 'S2');
+      await s.flush();
+      expect(s.outbox.length).toBe(0);
+      expect(patches('a')).toEqual([{ description: 'd fixed', left_out_seal: 'S2' }]);
+      expect(keel.els.get('a')?.description).toBe('d fixed');
+    });
+
+    it("Keep mine sends the row's own seal, never the 412 copy's", async () => {
+      keel.put({ id: 'a', type: 'character', name: 'Ada', left_out_seal: 'S1' });
+      const s = await freshWorld();
+      await s.pull();
+      await s.edit('a', { name: 'Ada Vell' }, s.serverCopy('a'), s.writeSeal('a', 'name'));
+      keel.put({ ...keel.els.get('a')!, name: 'Ada of Tharn', left_out_seal: 'S2' });
+      setPin(s.rec, '1234');
+      await s.flush();
+      const row = s.outbox[0];
+      expect(row.state).toBe('needs-you');
+      expect(row.current?.left_out_seal).toBe('S2');
+      await s.resolve(row, ['name']);
+      expect(row.seal).toBe('S1');
+      await s.flush();
+      expect(patches('a').at(-1)).toEqual({ name: 'Ada Vell', left_out_seal: 'S1' });
+      expect(keel.els.get('a')?.name).toBe('Ada Vell');
+    });
+
+    it('a row the previous build saved (no seal key) sends none, whatever its base held', async () => {
+      keel.put({ id: 'a', type: 'character', name: 'Ada', left_out_seal: 'S1' });
+      const s = await freshWorld();
+      await s.pull();
+      const base = s.serverCopy('a')!;
+      await db.putOutboxRow(s.id, { op: 'patch', id: 'a', type: 'character', base, values: { name: 'Ada Vell' }, state: 'waiting', createdAt: '2026-12-01T00:00:00Z' });
+      forgetSession(s.id);
+      const again = await openWorld(s.id);
+      expect(again.writeSeal('a', 'name')).toBeNull();
+      setPin(again.rec, '1234');
+      await again.flush();
+      expect(patches('a')).toEqual([{ name: 'Ada Vell' }]);
+    });
+
+    it('a create sends no seal', async () => {
+      const s = await freshWorld();
+      await s.pull();
+      const id = await s.create('character', { name: 'Wren' });
+      expect(s.outbox.find((r) => r.id === id)?.seal).toBeNull();
+      setPin(s.rec, '1234');
+      await s.flush();
+      const made = keel.bodies.find((w) => w.method === 'POST' && w.body.id === id);
+      expect(made?.body).not.toHaveProperty('left_out_seal');
+    });
+
+    it("keep-as-new sends none of the old element's seal", async () => {
+      keel.put({ id: 'a', type: 'character', name: 'Ada', left_out_seal: 'S1' });
+      const s = await freshWorld();
+      await s.pull();
+      await s.edit('a', { name: 'Ada Vell' }, s.serverCopy('a'), s.writeSeal('a', 'name'));
+      keel.els.delete('a');
+      setPin(s.rec, '1234');
+      await s.flush();
+      await s.keepAsNew(s.outbox[0]);
+      await s.flush();
+      const create = keel.bodies.find((w) => w.method === 'POST' && w.body.name === 'Ada Vell');
+      expect(create).toBeTruthy();
+      expect(create!.body).not.toHaveProperty('left_out_seal');
+    });
   });
 
   it("a hidden element's maker keeps it as new: it goes hidden, and a key that cannot hide is refused in words, the key still working (the hidden-elements gate, F4)", async () => {
@@ -1534,7 +1693,7 @@ describe("the web host's refusal: one write refused in the host's words, never t
     keel.hostBlock = /python -m/;
     keel.refuseTicket = { status: 403, code: 'storage_full' };
     const photo = new Blob([new Uint8Array([1])], { type: 'image/webp' });
-    await s.edit('a', { description: BAD }, s.serverCopy('a'), photo);
+    await s.edit('a', { description: BAD }, s.serverCopy('a'), null, photo);
     await s.flush();
     // The picture's own row sits behind the host's row.
     expect(s.outbox.map((r) => [r.state, !!r.keepsText, !!r.photo])).toEqual([['refused', true, false], ['refused', false, true]]);
@@ -1555,10 +1714,10 @@ describe("the web host's refusal: one write refused in the host's words, never t
       setPin(s.rec, '1234');
       keel.hostBlock = /python -m/;
       keel.refuseTicket = { status: 403, code: 'storage_full' };
-      await s.edit('a', { description: BAD }, s.serverCopy('a'), new Blob([new Uint8Array([1])], { type: 'image/webp' }));
+      await s.edit('a', { description: BAD }, s.serverCopy('a'), null, new Blob([new Uint8Array([1])], { type: 'image/webp' }));
       await s.flush();
       keel.refuseTicket = null;
-      if (newer === 'photo') await s.edit('a', { description: 'A small server' }, undefined, new Blob([new Uint8Array([2])], { type: 'image/webp' }));
+      if (newer === 'photo') await s.edit('a', { description: 'A small server' }, undefined, null, new Blob([new Uint8Array([2])], { type: 'image/webp' }));
       else await s.edit('a', { description: 'A small server', image_url: null });
       await s.flush();
       // No refused picture is left to be tried again after the newer one.
@@ -1576,10 +1735,10 @@ describe("the web host's refusal: one write refused in the host's words, never t
     keel.refuseTicket = { status: 403, code: 'storage_full' };
     let release!: () => void;
     keel.gate = new Promise((r) => (release = r));
-    await s.edit('a', {}, s.serverCopy('a'), new Blob([new Uint8Array([1])], { type: 'image/webp' }));
+    await s.edit('a', {}, s.serverCopy('a'), null, new Blob([new Uint8Array([1])], { type: 'image/webp' }));
     const flushing = s.flush();
     await new Promise((r) => setTimeout(r, 20));
-    await s.edit('a', {}, undefined, new Blob([new Uint8Array([2])], { type: 'image/webp' })); // behind the one in flight
+    await s.edit('a', {}, undefined, null, new Blob([new Uint8Array([2])], { type: 'image/webp' })); // behind the one in flight
     keel.gate = null;
     keel.refuseTicket = null;
     release();
@@ -1847,7 +2006,7 @@ describe('round three: a refused delete, the PIN proven during the wait, the rea
     await s.pull();
     setPin(s.rec, '1234');
     keel.refuseTicket = { status: 403, code: 'storage_full' };
-    await s.edit('a', { name: 'Ada Vell' }, s.serverCopy('a'), new Blob([new Uint8Array([1])], { type: 'image/webp' }));
+    await s.edit('a', { name: 'Ada Vell' }, s.serverCopy('a'), null, new Blob([new Uint8Array([1])], { type: 'image/webp' }));
     await s.flush();
     const lone = s.outbox.find((r) => r.state === 'refused' && r.photo);
     expect(lone).toBeTruthy();

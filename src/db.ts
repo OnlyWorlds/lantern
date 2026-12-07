@@ -112,6 +112,12 @@ export interface OutboxRow {
   base?: OwElement;
   /** The edit follows an unsettled row for the same element: its base is taken when it is sent. */
   lateBase?: boolean;
+  /**
+   * keel's seal (`left_out_seal`, folder format 0.3.29) of the copy this row's values were drawn from,
+   * fixed when the row is made and never changed. `null`: none (a create, a copy with none); a row
+   * without the key (saved by a build before the seal) reads as `null` and sends none.
+   */
+  seal?: string | null;
   /** The fields this edit sets. */
   values: Record<string, unknown>;
   idempotencyKey?: string;
@@ -359,6 +365,17 @@ export async function putOutboxRowFolding(worldId: string, row: OutboxRow, folde
   for (const seq of folded) st.delete(seq);
   await done(t);
   return put.result as number;
+}
+
+/** Rows written and other rows removed, in one transaction; each written row's seq back, in order. */
+export async function putOutboxRowsFolding(worldId: string, rows: OutboxRow[], folded: number[]): Promise<number[]> {
+  const db = await world(worldId);
+  const t = db.transaction('outbox', 'readwrite');
+  const st = t.objectStore('outbox');
+  const puts = rows.map((r) => st.put(r));
+  for (const seq of folded) st.delete(seq);
+  await done(t);
+  return puts.map((p) => p.result as number);
 }
 
 export async function deleteOutboxRow(worldId: string, seq: number): Promise<void> {
