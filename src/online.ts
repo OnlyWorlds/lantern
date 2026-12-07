@@ -15,7 +15,7 @@ import { ACCOUNT_PIN_HOLDER, setPin } from './pin';
 import { uuid7 } from './uuid7';
 import { mintKey } from './mints';
 import { moveDraft } from './draft';
-import { isKnownOf } from './knownof';
+import { isKnownOf, NOT_SENT } from './knownof';
 import { withHiddenForCreate } from './hidden';
 import { SERVED_TRIMMED } from './schema';
 import { mintOf } from './revoke';
@@ -28,10 +28,10 @@ export const PICTURES_MAX = 200;
 export const PICTURE_MAX_BYTES = 15_000_000;
 /** keel reads at most 2.5 MB of a request body (a 413 past it); Lantern keeps a margin under it. */
 export const BODY_MAX_BYTES = 2_400_000;
-// `x_served_trimmed` is keel's word on a body it served in part: kept in a world file, never sent up
+// keel's own keys (the list keep-as-new strips too; the seal names ids of the old world only), and
+// `x_served_trimmed`, keel's word on a body it served in part: kept in a world file, never sent up
 // (keel refuses it with a 422; folder spec §4.4 rule 6).
-// `left_out_seal` is keel's seal on a member's read of the old world: it names ids of that world only.
-const SERVER_OWNED = ['type', 'change_seq', 'created_at', 'updated_at', 'created_by', SERVED_TRIMMED, 'left_out_seal'];
+const SERVER_OWNED = [...NOT_SENT, SERVED_TRIMMED];
 
 /** A data: address as its picture, read in place: the host's connect-src refuses a fetch of one. */
 export function dataUrlBlob(url: string): Blob {

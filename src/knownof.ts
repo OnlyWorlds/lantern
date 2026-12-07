@@ -4,7 +4,7 @@
 // `known_of: true`, with what anyone could see of it and every other field served unset. Those
 // empties are not values: Lantern keeps it as a stub, never sends or changes it, and shows it as
 // known of.
-import { isKnownOf, type OwElement } from '@onlyworlds/sdk';
+import { isKnownOf, SERVER_FIELDS, type OwElement } from '@onlyworlds/sdk';
 import { isEmptyValue } from './schema';
 
 export { isKnownOf };
@@ -25,6 +25,13 @@ export function sealOf(el: OwElement | undefined): string | undefined {
   const s = el ? (el as Record<string, unknown>)[LEFT_OUT_SEAL] : undefined;
   return typeof s === 'string' && s !== '' ? s : undefined;
 }
+
+/**
+ * keel's own keys on an element, never sent up as a new element's: the server's keys as the standard
+ * lists them (the SDK's SERVER_FIELDS) and the seal of a member's read. One list for both roads that
+ * make an element from a copy, putting a world online and keep-as-new.
+ */
+export const NOT_SENT: readonly string[] = [...SERVER_FIELDS, LEFT_OUT_SEAL];
 
 /**
  * Rule 1: a stub as it is, `known_of: true`, the kept keys and the fields keel shares on a stub

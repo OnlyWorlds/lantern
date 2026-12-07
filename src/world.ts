@@ -27,7 +27,7 @@ import { hostRefusalText, isHostRefusal } from './hostrefusal';
 import { holdSends, holdsSends, MAX_WAIT_S, readWait, tryAfterText, WaitSaid, waitScope, type SendWait, type WaitingState, type WaitScope } from './sendwait';
 import { calendarOf, clockFrom } from './time';
 import { chooseCalendar, chosenCalendar } from './calendarpick';
-import { fromWire, isKnownOf, KNOWN_OF_REFUSAL, LEFT_OUT_SEAL, sealOf } from './knownof';
+import { fromWire, isKnownOf, KNOWN_OF_REFUSAL, LEFT_OUT_SEAL, NOT_SENT, sealOf } from './knownof';
 import { isRoomElement, roomShown, setRoomShown } from './room';
 import { aidsShown, isReadingAid, readAids, setAidsShown, type AidsRead } from './aids';
 import { isProposed } from './review';
@@ -1848,8 +1848,9 @@ export class WorldSession {
     const base = row.base ?? ({} as OwElement);
     const values: Record<string, unknown> = {};
     for (const [k, v] of Object.entries({ ...base, ...row.values })) {
-      // keel's own record of the old element (who wrote it, through which door) is not the new one's (the S523 gate's S2).
-      if (['id', 'type', 'change_seq', 'created_at', 'updated_at', 'created_by', 'changed_by', 'changed_via', 'changed_client', 'doors', LEFT_OUT_SEAL].includes(k)) continue;
+      // keel's own record of the old element (who wrote it, through which door) is not the new one's (the S523 gate's S2):
+      // the list putting a world online strips too, its seal included.
+      if (k === 'id' || NOT_SENT.includes(k)) continue;
       if (!isEmptyValue(v)) values[k] = v;
     }
     await this.drop(row);

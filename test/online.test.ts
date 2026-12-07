@@ -525,6 +525,18 @@ describe('put it online', () => {
     expect(sent.get(ids[0])).not.toHaveProperty('left_out_seal');
   });
 
+  it("none of keel's own keys goes up: the standard's server fields and the seal, the list keep-as-new strips too", async () => {
+    keel.accountPin = '4321';
+    const { SERVER_FIELDS } = await import('@onlyworlds/sdk');
+    const ids = ['e1000000-0000-7000-8000-000000000032'];
+    const served = { created_at: 'c', updated_at: 'u', change_seq: 7, created_by: 'u1', changed_by: 'u2', changed_via: 'door', changed_client: 'tool', doors: ['mcp'], left_out_seal: 'S1' };
+    const local = await localWorld([{ id: ids[0], type: 'character', name: 'Wren', ...served }]);
+    await putOnline(local, '4321');
+    const sent = keel.sentBodies.find((b) => b.id === ids[0]);
+    expect(sent?.name).toBe('Wren');
+    for (const k of [...SERVER_FIELDS, 'left_out_seal']) expect(sent, k).not.toHaveProperty(k);
+  });
+
   it("a server with hiding switched off: said by the element's name, no world made, the phone copy stays and can be changed", async () => {
     keel.accountPin = '4321';
     keel.hiddenOff = true;
