@@ -85,6 +85,8 @@ export class SealKeel {
   firstIntent = new Map<string, number>();
   landings = new Map<string, Landing[]>();
   violations: Violation[] = [];
+  /** Writes the web host refused (the random run's floor counts them). */
+  hostRefusals = 0;
   /** The PATCH bodies the phone sent, as they reached keel. */
   sent: { id: string; body: Record<string, unknown> }[] = [];
 
@@ -419,6 +421,7 @@ export class SealKeel {
     // The web host in front of keel: text with BAD in a write's body never reaches keel.
     if (method !== 'GET' && /BAD/.test(String(init.body ?? ''))) {
       this.note(`  host refuses ${method} ${path} ${String(init.body)}`);
+      this.hostRefusals++;
       return this.hostPage();
     }
     const sentPin = headers.get('API-Pin');

@@ -1,11 +1,12 @@
 // The seal fuzzer's driver: random sequences of what a person, the owner and keel do, run against a
 // real WorldSession and the fake keel of test/seal-keel.ts, then read in keel's store. The suite is
-// test/seal-fuzz.test.ts; the oracles (P, P-card, P-late, P-cap, PK, Q, L) are named in seal-keel.ts.
+// test/seal-fuzz.test.ts; the oracles (P, P-card, P-late, P-cap, PK, Q, L, O) are named in seal-keel.ts.
 //
 // A plant puts a known fault in, so a control can show the oracles still see it:
-//   noseal     the PATCH goes out with its seal stripped (a build that sends none: P)
+//   noseal     the PATCH goes out with its seal stripped (a build that sends none: P, PK)
 //   reorder    an edit joins the element's oldest waiting row, not its last (Q)
 //   hostblind  an edit never sees the element's host-refused row, so a fix never reaches it (L)
+//   keepk      Keep mine takes the 412 copy's seal, not the row's own (P-card)
 import 'fake-indexeddb/auto';
 import { SealKeel, type Violation } from './seal-keel';
 
@@ -28,7 +29,7 @@ const { cardRows, pairSides } = await import('../src/pairshown');
 type Session = Awaited<ReturnType<typeof openWorld>>;
 type Row = import('../src/db').OutboxRow;
 
-export type Plant = 'noseal' | 'reorder' | 'hostblind';
+export type Plant = 'noseal' | 'reorder' | 'hostblind' | 'keepk';
 export { setBuildBehind };
 
 // ---------- the world ----------
@@ -226,7 +227,7 @@ export interface RunOpts {
   plant?: Plant;
 }
 
-export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations: Violation[]; log: string[]; cards: string[]; pin: string }> {
+export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations: Violation[]; log: string[]; cards: string[]; pin: string; stats: { patches: number; cards: number; refused: number; plans: number } }> {
   const trace = !!opts.trace;
   const plant = opts.plant;
   const keel = new SealKeel();
@@ -281,6 +282,9 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
   const ret: Violation[] = keel.violations;
   /** What each conflict card said for a Pin's moved pair column as Keep mine was pressed (ids as names). */
   const cards: string[] = [];
+  /** Proof of life for the random run's floor: conflict cards answered, sort plans run. */
+  let answered = 0;
+  let plansRun = 0;
 
   // For P's class: the seals of every copy the phone holds of the element as it draws a field.
   const copySeals = (eid: string): unknown[] => [s.serverCopy(eid)?.left_out_seal, ...s.outbox.filter((r) => r.id === eid).map((r) => r.base?.left_out_seal)];
@@ -358,6 +362,8 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
     // The card shows a Pin's moved type with its target (src/pairshown.ts).
     if (moved.includes('element_type')) keel.shownInConflict(row.id, 'element_id', row.current!.element_id);
     record(row, moved, 'mine');
+    answered++;
+    if (plant === 'keepk') row.seal = typeof row.current?.left_out_seal === 'string' ? row.current.left_out_seal : null;
     return s.resolve(row, moved);
   };
 
@@ -374,6 +380,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
     const moved = movedFields(row, row.current!);
     for (const f of moved) keel.showValue(row.id, f, row.current![f]);
     record(row, moved, 'theirs');
+    answered++;
     return s.resolve(row, []);
   };
 
@@ -436,6 +443,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
         const k = plan;
         const stopAt = st.cut === undefined ? Infinity : (k.step ?? 0) + st.cut;
         try {
+          plansRun++;
           await runWrites(s, k, () => {
             if ((k.step ?? 0) >= stopAt) throw CUT;
           });
@@ -585,7 +593,8 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
   if (trace) log.push(`-- keel ends: ${['E1', 'E2', 'P1'].map((x) => `${x} ${JSON.stringify(keel.show(keel.els.get(x)!))}`).join(' · ')}`);
   forgetSession(id);
   await db.removeWorld(id);
-  return { violations: ret, log, cards, pin: `${keel.els.get('P1')!.element_type} ${keel.els.get('P1')!.element_id}` };
+  const stats = { patches: keel.sent.length, cards: answered, refused: keel.hostRefusals, plans: plansRun };
+  return { violations: ret, log, cards, pin: `${keel.els.get('P1')!.element_type} ${keel.els.get('P1')!.element_id}`, stats };
 }
 
 /** Delta debugging: the smallest sequence (hidden set first, then steps) that still breaks `rule`. */

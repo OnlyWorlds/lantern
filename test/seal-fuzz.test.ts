@@ -34,6 +34,12 @@ function failingOf(seeds: Record<string, number[]>): Record<string, number[]> {
   );
 }
 
+/**
+ * The random run's floor, per sequence: about half of what the generator reaches (seeds 1 to 1,000:
+ * 2,532 PATCHes, 413 conflict cards answered, 193 host refusals, 314 sort plans run).
+ */
+const FLOOR = { patches: 1.2, cards: 0.2, refused: 0.09, plans: 0.15 };
+
 /** The suite's own run: about 30 s on a laptop, beside the other files. */
 const DEFAULT_N = 1000;
 
@@ -167,6 +173,14 @@ describe('the seal fuzzer: controls (each plant must be seen, or the instrument 
     expect(await planted('host-fix-after-newer-copy', 'hostblind')).toContain('L');
     expect(await planted('stopped-fold-host-fix', 'hostblind')).toContain('L');
   });
+
+  it("PK: a build that sends no seal drops, on Keep mine, an id the row's own copy left out and still hidden", async () => {
+    expect(await planted('keep-mine-still-hidden', 'noseal')).toContain('PK');
+  });
+
+  it("P-card: Keep mine under the 412 copy's seal drops an id the row's own copy left out, shown on the card", async () => {
+    for (const name of ['keep-mine-on-row-before-unhide', 'sheet-open-while-row-settles']) expect(await planted(name, 'keepk'), name).toContain('P-card');
+  });
 });
 
 describe('the seal fuzzer: random sequences', () => {
@@ -187,12 +201,15 @@ describe('the seal fuzzer: random sequences', () => {
     }
     const counts: Record<string, number> = {};
     const seeds: Record<string, number[]> = {};
+    const life = { patches: 0, cards: 0, refused: 0, plans: 0 };
     const t0 = Date.now();
     for (let k = 0; k < n; k++) {
       const seq = genSeq(seed0 + k, maxLen);
       let violations: Violation[];
       try {
-        violations = (await runSeq(seq, { plant })).violations;
+        const res = await runSeq(seq, { plant });
+        violations = res.violations;
+        for (const key of Object.keys(life) as (keyof typeof life)[]) life[key] += res.stats[key];
       } catch (e) {
         violations = [{ rule: 'L', key: 'crash', what: String((e as Error)?.stack ?? e).slice(0, 300) }];
       }
@@ -212,5 +229,15 @@ describe('the seal fuzzer: random sequences', () => {
       shown.push(`==== ${rule}, seed ${xs[0]} shrunk to ${small.steps.length} steps, hidden ${JSON.stringify(small.hidden)}`, ...trace, ...lines(violations));
     }
     expect(failing, shown.join('\n')).toEqual({});
+    // Proof of life: a generator that stopped acting would pass the line above. On the suite's own run
+    // (no plant, at least 500 sequences) the steps must still reach keel and its answers.
+    if (!plant && n >= 500) {
+      if (log) say(`floor: ${JSON.stringify({ ...life, pLate: counts['P-late'] ?? 0 })} over ${n}`);
+      expect(life.patches, 'PATCHes keel took').toBeGreaterThan(n * FLOOR.patches);
+      expect(life.cards, 'conflict cards answered').toBeGreaterThan(n * FLOOR.cards);
+      expect(life.refused, 'host refusals').toBeGreaterThan(n * FLOOR.refused);
+      expect(life.plans, 'sort plans run').toBeGreaterThan(n * FLOOR.plans);
+      expect(counts['P-late'] ?? 0, 'P-late (visible ids lost, counted)').toBeGreaterThan(0);
+    }
   }, 0);
 });
