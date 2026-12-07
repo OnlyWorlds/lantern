@@ -10,7 +10,10 @@ import type { OutboxRow } from '../db';
 import { askPin, pinSheet, type View } from './world';
 import { afterPress } from '../press';
 import { waitingLine } from '../sendwait';
-import { pairSides } from '../pairshown';
+import { cardRows, pairSides } from '../pairshown';
+
+/** A Pin's pair columns, each to the other. */
+const PAIR_OTHER: Record<string, string> = { element_type: 'element_id', element_id: 'element_type' };
 
 function show(s: WorldSession, type: string, field: string, v: unknown): string {
   if (isEmptyValue(v)) return '(empty)';
@@ -31,12 +34,15 @@ function conflictCard(s: WorldSession, row: OutboxRow): HTMLElement {
   const mine = choices.get(key) ?? new Set(moved);
   choices.set(key, mine);
   const card = h('div', { class: 'conflict', 'data-conflict': row.id });
-  // A Pin's pair is one link: its moved column is shown with the other, "Yours" as Keep mine lands it
-  // (src/pairshown.ts). Every other field sends the value shown, so it lands as shown.
+  // A Pin's pair is one link: one row for it, the target named with the type, "Yours" as Keep mine
+  // lands it, and a choice on it takes both columns (src/pairshown.ts). Every other field sends the
+  // value shown, so it lands as shown.
   const nameOf = (id: string) => elName(s.get(id));
   const render = () => {
-    const pairs = moved.map((f) => {
+    const pairs = cardRows(moved).map((f) => {
       const pair = pairSides(f, row.values, current, nameOf);
+      // The columns this row's choice covers: the pair's moved columns, or the field alone.
+      const group = pair ? moved.filter((g) => g === f || g === PAIR_OTHER[f]) : [f];
       const yours = h(
         'button',
         { class: `side${mine.has(f) ? ' on' : ''}`, type: 'button', 'aria-pressed': String(mine.has(f)) },
@@ -50,14 +56,14 @@ function conflictCard(s: WorldSession, row: OutboxRow): HTMLElement {
         h('span', { class: 'val' }, pair?.theirs ?? show(s, row.type, f, current[f])),
       );
       yours.addEventListener('click', () => {
-        mine.add(f);
+        for (const g of group) mine.add(g);
         render();
       });
       theirs.addEventListener('click', () => {
-        mine.delete(f);
+        for (const g of group) mine.delete(g);
         render();
       });
-      return h('div', { class: 'stack' }, h('b', null, fieldLabel(f)), yours, theirs);
+      return h('div', { class: 'stack' }, h('b', null, fieldLabel(pair ? 'element_id' : f)), yours, theirs);
     });
     const quiet = Object.keys(row.values).filter((f) => !moved.includes(f));
     const send = h('button', { class: 'btn btn-standard', type: 'button' }, 'Use these');

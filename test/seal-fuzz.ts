@@ -24,7 +24,7 @@ const { setPin } = await import('../src/pin');
 const db = await import('../src/db');
 const { planWrites } = await import('../src/sortplan');
 const { fixPlan, runWrites } = await import('../src/sortwrite');
-const { pairSides } = await import('../src/pairshown');
+const { cardRows, pairSides } = await import('../src/pairshown');
 type Session = Awaited<ReturnType<typeof openWorld>>;
 type Row = import('../src/db').OutboxRow;
 
@@ -215,7 +215,7 @@ export interface RunOpts {
   plant?: Plant;
 }
 
-export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations: Violation[]; log: string[]; cards: string[] }> {
+export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations: Violation[]; log: string[]; cards: string[]; pin: string }> {
   const trace = !!opts.trace;
   const plant = opts.plant;
   const keel = new SealKeel();
@@ -345,16 +345,23 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
     for (const f of moved) keel.showValue(row.id, f, row.current![f]);
     // The card shows a Pin's moved type with its target (src/pairshown.ts).
     if (moved.includes('element_type')) keel.shownInConflict(row.id, 'element_id', row.current!.element_id);
-    for (const f of moved) {
-      const sides = pairSides(f, row.values, row.current!, (x) => x);
-      if (sides) cards.push(`${row.id}.${f}: Yours ${sides.yours} | Changed elsewhere ${sides.theirs}`);
-    }
+    record(row, moved, 'mine');
     return s.resolve(row, moved);
+  };
+
+  // What the card drew for a Pin's pair, one row per pair (the view's own rule), and the choice made.
+  const record = (row: Row, moved: string[], choice: string) => {
+    for (const f of cardRows(moved)) {
+      const sides = pairSides(f, row.values, row.current!, (x) => x);
+      if (sides) cards.push(`${row.id}.${f} ${choice}: Yours ${sides.yours} | Changed elsewhere ${sides.theirs}`);
+    }
   };
 
   // Take theirs: the same card was on the screen (O reads what it showed).
   const takeTheirs = (row: Row) => {
-    for (const f of movedFields(row, row.current!)) keel.showValue(row.id, f, row.current![f]);
+    const moved = movedFields(row, row.current!);
+    for (const f of moved) keel.showValue(row.id, f, row.current![f]);
+    record(row, moved, 'theirs');
     return s.resolve(row, []);
   };
 
@@ -566,7 +573,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
   if (trace) log.push(`-- keel ends: ${['E1', 'E2', 'P1'].map((x) => `${x} ${JSON.stringify(keel.show(keel.els.get(x)!))}`).join(' · ')}`);
   forgetSession(id);
   await db.removeWorld(id);
-  return { violations: ret, log, cards };
+  return { violations: ret, log, cards, pin: `${keel.els.get('P1')!.element_type} ${keel.els.get('P1')!.element_id}` };
 }
 
 /** Delta debugging: the smallest sequence (hidden set first, then steps) that still breaks `rule`. */
@@ -696,6 +703,24 @@ export const CASES: Record<string, Omit<Seq, 'seed'> & { seed?: number }> = {
   'split-plan-owner-text': {
     hidden: [],
     steps: [{ k: 'pinOff' }, { k: 'edit', el: 'E1', f: 'abilities', add: 'A3' }, { k: 'owner', el: 'E1', f: 'name' }, { k: 'poll' }, { k: 'fix', rows: [{ el: 'E1', f: 'abilities', add: 'A4' }, { el: 'E1', f: 'description' }] }, { k: 'pinOn' }, { k: 'owner', el: 'E1', f: 'description' }, { k: 'run' }],
+  },
+  // A Pin's pair is one card row: the row writes both columns, keel moved only the target.
+  'pair-both-written-target-moved-mine': {
+    hidden: [],
+    steps: [{ k: 'pinOff' }, { k: 'edit', el: 'P1', f: 'element_type', set: 'character' }, { k: 'edit', el: 'P1', f: 'element_id', set: 'L3' }, { k: 'owner', el: 'P1', f: 'element_id', set: 'L1' }, { k: 'pinOn' }, { k: 'resolve', el: 'P1', how: 'mine' }],
+  },
+  'pair-both-written-target-moved-theirs': {
+    hidden: [],
+    steps: [{ k: 'pinOff' }, { k: 'edit', el: 'P1', f: 'element_type', set: 'character' }, { k: 'edit', el: 'P1', f: 'element_id', set: 'L3' }, { k: 'owner', el: 'P1', f: 'element_id', set: 'L1' }, { k: 'pinOn' }, { k: 'resolve', el: 'P1', how: 'theirs' }],
+  },
+  // The same with both columns moved by keel: still one row, and either side lands whole.
+  'pair-both-moved-mine': {
+    hidden: [],
+    steps: [{ k: 'pinOff' }, { k: 'edit', el: 'P1', f: 'element_type', set: 'character' }, { k: 'edit', el: 'P1', f: 'element_id', set: 'L3' }, { k: 'owner', el: 'P1', f: 'element_id', set: 'L1' }, { k: 'owner', el: 'P1', f: 'element_type', set: 'ability' }, { k: 'pinOn' }, { k: 'resolve', el: 'P1', how: 'mine' }],
+  },
+  'pair-both-moved-theirs': {
+    hidden: [],
+    steps: [{ k: 'pinOff' }, { k: 'edit', el: 'P1', f: 'element_type', set: 'character' }, { k: 'edit', el: 'P1', f: 'element_id', set: 'L3' }, { k: 'owner', el: 'P1', f: 'element_id', set: 'L1' }, { k: 'owner', el: 'P1', f: 'element_type', set: 'ability' }, { k: 'pinOn' }, { k: 'resolve', el: 'P1', how: 'theirs' }],
   },
   // Past SEAL_HOLDS: nine abilities left out, the seal names eight; a promotion before the save (so
   // none is hidden from the writer any more): the eight named are kept, the ninth is written as before.

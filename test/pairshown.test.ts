@@ -1,6 +1,6 @@
 // The conflict card's line for a Pin's pair: the target named beside the type, on both sides.
 import { describe, expect, it } from 'vitest';
-import { pairShown, pairSides } from '../src/pairshown';
+import { cardRows, pairShown, pairSides } from '../src/pairshown';
 
 const names: Record<string, string> = { L2: 'Tharn', L3: 'The Hollow' };
 const name = (id: string) => names[id] ?? 'Unnamed';
@@ -34,5 +34,12 @@ describe('pairSides: the card says what Keep mine lands', () => {
   });
   it('any other field: none', () => {
     expect(pairSides('abilities', { abilities: ['A1'] }, { abilities: ['A2'] }, name)).toBeUndefined();
+  });
+});
+
+describe('cardRows: one card row for a pair', () => {
+  it("both columns moved draw one row, under the first; other fields keep theirs", () => {
+    expect(cardRows(['name', 'element_type', 'element_id', 'description'])).toEqual(['name', 'element_type', 'description']);
+    expect(cardRows(['element_id'])).toEqual(['element_id']);
   });
 });

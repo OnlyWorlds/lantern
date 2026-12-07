@@ -35,8 +35,18 @@ describe("movedFields: a Pin's pair is one link", () => {
     expect(movedFields(row(base, { element_type: 'character' }), el({ ...base, name: 'moved' }))).toEqual([]);
   });
 
-  it('both columns written: each judged on its own', () => {
-    const base = { element_type: 'location', element_id: 'l2' };
-    expect(movedFields(row(base, { element_type: 'location', element_id: 'l4' }), el({ element_type: 'location', element_id: 'l3' }))).toEqual(['element_id']);
+  it('both columns written and only the target moved: the pair moved as one, both columns', () => {
+    const base = { element_type: 'location', element_id: 'l1' };
+    expect(movedFields(row(base, { element_type: 'character', element_id: 'c1' }), el({ element_type: 'location', element_id: 'l2' }))).toEqual(['element_type', 'element_id']);
+  });
+
+  it('both columns written and only the type moved: the pair moved as one', () => {
+    const base = { element_type: 'location', element_id: 'l1' };
+    expect(movedFields(row(base, { element_type: 'character', element_id: 'c1' }), el({ element_type: 'ability', element_id: 'l1' }))).toEqual(['element_type', 'element_id']);
+  });
+
+  it('the pair already holds what the row writes: no conflict', () => {
+    const base = { element_type: 'location', element_id: 'l1' };
+    expect(movedFields(row(base, { element_type: 'character', element_id: 'c1' }), el({ element_type: 'character', element_id: 'c1' }))).toEqual([]);
   });
 });

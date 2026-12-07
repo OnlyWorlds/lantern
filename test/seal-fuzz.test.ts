@@ -49,24 +49,43 @@ const EXPECTED: Record<string, string[]> = {
   'field-no-row-holds': ['P-late E1.abilities: A4 dropped from the list'],
   'keep-mine-with-later-row': [],
   'keep-mine-after-unhide': ['P-late E1.abilities: A4 dropped from the list', 'P-late E1.abilities: A5 dropped from the list'],
-  'pair-type-over-moved-target': ['P-late P1.element_id: L2 pair broken: (location,L2) -> (character,L2)'],
+  // Keep mine sends the pair whole as the card showed it (the type with keel's target): nothing broken.
+  'pair-type-over-moved-target': [],
   'row-before-promotion': [],
   'past-seal-holds': ["P-cap E1.abilities: A5 dropped from the list (left out, past the seal's 8)"],
   // The owner's text, changed after the plan was fixed, comes back as a card, never written over.
   'split-plan-owner-text': [],
+  'pair-both-written-target-moved-mine': [],
+  'pair-both-written-target-moved-theirs': [],
+  'pair-both-moved-mine': [],
+  'pair-both-moved-theirs': [],
 };
 
 /**
- * What the conflict card said for a Pin's moved pair column as Keep mine was pressed (ids as names):
+ * What the conflict card drew for a Pin's pair, one row per pair, and the choice made (ids as names):
  * "Yours" is what lands, keel's stored pair with the row's values laid over it.
  */
 const EXPECTED_CARDS: Record<string, string[]> = {
   // The 412's copy left the target out (hidden then, unhidden while the conflict waited): the card says
   // so on both sides, as that copy showed it.
-  'pair-keep-mine-after-unhide': ['P1.element_type: Yours no target (character) | Changed elsewhere no target (no type)'],
-  'seed-16156': ['P1.element_type: Yours no target (character) | Changed elsewhere no target (no type)'],
+  'pair-keep-mine-after-unhide': ['P1.element_type mine: Yours no target (character) | Changed elsewhere no target (no type)'],
+  'seed-16156': ['P1.element_type mine: Yours no target (character) | Changed elsewhere no target (no type)'],
   // The row writes the type alone; the owner moved the target from L3 to L2: Keep mine lands on L2.
-  'pair-type-over-moved-target': ['P1.element_type: Yours L2 (character) | Changed elsewhere L2 (location)'],
+  'pair-type-over-moved-target': ['P1.element_type mine: Yours L2 (character) | Changed elsewhere L2 (location)'],
+  // The row writes both columns: one row for the pair, whichever of keel's columns moved.
+  'pair-both-written-target-moved-mine': ['P1.element_type mine: Yours L3 (character) | Changed elsewhere L1 (location)'],
+  'pair-both-written-target-moved-theirs': ['P1.element_type theirs: Yours L3 (character) | Changed elsewhere L1 (location)'],
+  'pair-both-moved-mine': ['P1.element_type mine: Yours L3 (character) | Changed elsewhere L1 (ability)'],
+  'pair-both-moved-theirs': ['P1.element_type theirs: Yours L3 (character) | Changed elsewhere L1 (ability)'],
+};
+
+/** Where the Pin's pair ends: the side the card showed, whole. */
+const EXPECTED_PIN: Record<string, string> = {
+  'pair-type-over-moved-target': 'character L2',
+  'pair-both-written-target-moved-mine': 'character L3',
+  'pair-both-written-target-moved-theirs': 'location L1',
+  'pair-both-moved-mine': 'character L3',
+  'pair-both-moved-theirs': 'ability L1',
 };
 
 setBuildBehind(false);
@@ -74,9 +93,10 @@ setBuildBehind(false);
 describe('the seal fuzzer: fixed cases', () => {
   for (const name of Object.keys(CASES)) {
     it(name, async () => {
-      const { violations, cards } = await runSeq(caseSeq(name));
+      const { violations, cards, pin } = await runSeq(caseSeq(name));
       expect(lines(violations)).toEqual(EXPECTED[name]);
       expect(cards).toEqual(EXPECTED_CARDS[name] ?? []);
+      if (name in EXPECTED_PIN) expect(pin).toBe(EXPECTED_PIN[name]);
     });
   }
 });

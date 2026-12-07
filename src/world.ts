@@ -95,13 +95,15 @@ function rowHolds(r: OutboxRow, field: string): boolean {
 export function movedFields(row: OutboxRow, current: OwElement): string[] {
   const base = (row.base ?? {}) as Record<string, unknown>;
   // A field that already holds my value is no conflict (my send landed, its answer was lost).
-  // A generic pair is one link to keel (its type alone sent keeps or moves the pair whole): a write of
-  // one column is also moved when the other column moved.
-  return Object.keys(row.values).filter((f) => {
-    if (!sameValue(base[f], current[f]) && !sameValue(row.values[f], current[f])) return true;
-    const p = PAIR_PARTNER[f];
-    return !!p && !(p in row.values) && !sameValue(base[p], current[p]);
-  });
+  // A generic pair is one link to keel (its type alone sent keeps or moves the pair whole), so it is
+  // judged as one: when either column moved and the pair does not already hold what the row writes,
+  // every column the row writes is moved, and the card asks once for the pair.
+  const pairCols = Object.keys(row.values).filter((f) => PAIR_PARTNER[f]);
+  const pairMoved =
+    pairCols.length > 0 &&
+    [...new Set(pairCols.flatMap((f) => [f, PAIR_PARTNER[f]]))].some((f) => !sameValue(base[f], current[f])) &&
+    pairCols.some((f) => !sameValue(row.values[f], current[f]));
+  return Object.keys(row.values).filter((f) => (PAIR_PARTNER[f] ? pairMoved : !sameValue(base[f], current[f]) && !sameValue(row.values[f], current[f])));
 }
 
 const sessions = new Map<string, Promise<WorldSession>>();
@@ -1831,8 +1833,21 @@ export class WorldSession {
     if (!current) return;
     const values: Record<string, unknown> = {};
     const moved = new Set(movedFields(row, current));
+    // A moved pair is one choice: Yours on either column keeps every column the row writes, and the
+    // column it does not write goes as the card showed it (keel's), so the pair lands whole as shown;
+    // Changed elsewhere sends none of it.
+    const pairCols = Object.keys(row.values).filter((f) => PAIR_PARTNER[f] && moved.has(f));
+    const keepPair = pairCols.some((f) => keepMine.includes(f));
     for (const f of Object.keys(row.values)) {
-      if (!moved.has(f) || keepMine.includes(f)) values[f] = row.values[f];
+      if (pairCols.includes(f)) {
+        if (keepPair) values[f] = row.values[f];
+      } else if (!moved.has(f) || keepMine.includes(f)) values[f] = row.values[f];
+    }
+    if (keepPair) {
+      for (const f of pairCols) {
+        const p = PAIR_PARTNER[f];
+        if (!(p in values) && !isEmptyValue(current[p])) values[p] = current[p];
+      }
     }
     if (!Object.keys(values).length) {
       await this.drop(row, current);

@@ -19,6 +19,14 @@ export function pairShown(field: string, el: Record<string, unknown>, name: (id:
   return `${target} (${kind})`;
 }
 
+/** A card's rows for the moved fields: a pair's two columns are one row, under the first met. */
+export function cardRows(moved: readonly string[]): string[] {
+  return moved.filter((f, i) => {
+    const pair = PAIR_COLUMNS[f];
+    return !pair || !moved.slice(0, i).some((g) => pair.includes(g));
+  });
+}
+
 /** A conflict card's two lines for a moved pair column, or undefined for a field that is not a pair's. */
 export function pairSides(field: string, values: Record<string, unknown>, current: Record<string, unknown>, name: (id: string) => string): { yours: string; theirs: string } | undefined {
   const yours = pairShown(field, { ...current, ...values }, name);
