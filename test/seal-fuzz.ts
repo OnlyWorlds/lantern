@@ -884,6 +884,25 @@ export const CASES: Record<string, Omit<Seq, 'seed'> & { seed?: number }> = {
       { k: 'save', el: 'E1', f: 'description' }, { k: 'pinOn' },
     ],
   },
+  // A Pin's type written as keel already holds it meets a 412 and settles with keel's copy, whose target
+  // the owner moved; a target row behind it (drawn on an older copy) must still meet that move as a card.
+  'pair-type-already-there-then-target-behind': {
+    hidden: [],
+    steps: [
+      { k: 'pinOff' }, { k: 'open', el: 'P1', f: 'element_id' }, { k: 'owner', el: 'P1', f: 'name' }, { k: 'poll' },
+      { k: 'edit', el: 'P1', f: 'element_type', set: 'location' }, { k: 'save', el: 'P1', f: 'element_id', set: 'L1' },
+      { k: 'owner', el: 'P1', f: 'element_id', set: 'L3' }, { k: 'pinOn' }, { k: 'resolve', el: 'P1', how: 'theirs' },
+    ],
+  },
+  // The same with the target sheet saved after the type settled.
+  'pair-type-already-there-then-target-saved': {
+    hidden: [],
+    steps: [
+      { k: 'open', el: 'P1', f: 'element_id' }, { k: 'owner', el: 'P1', f: 'name' }, { k: 'poll' }, { k: 'pinOff' },
+      { k: 'edit', el: 'P1', f: 'element_type', set: 'location' }, { k: 'owner', el: 'P1', f: 'element_id', set: 'L3' }, { k: 'pinOn' },
+      { k: 'save', el: 'P1', f: 'element_id', set: 'L1' }, { k: 'resolve', el: 'P1', how: 'theirs' },
+    ],
+  },
   // A Pin deleted while an edit of it waits: the edit is let go, the delete lands.
   'delete-behind-a-waiting-edit': {
     hidden: [],

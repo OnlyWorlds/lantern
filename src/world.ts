@@ -187,8 +187,13 @@ export class WorldSession {
     return !held || (el.change_seq ?? 0) >= (held.change_seq ?? 0);
   }
 
-  /** A row leaves the outbox with the server's answer, which lands only if it is the newer copy. */
-  private async settle(row: OutboxRow, answer: OwElement): Promise<void> {
+  /**
+   * A row leaves the outbox with the server's answer, which lands only if it is the newer copy. `wrote`:
+   * the answer is this write's own result, so a pair column the row did not send is its effect too; a
+   * copy keel already held (a 412's, every value already there) is not, and its other column may be
+   * another writer's.
+   */
+  private async settle(row: OutboxRow, answer: OwElement, wrote = true): Promise<void> {
     // Every copy keel hands back is the wire too: a stub is kept as a stub here as on the walk (the stub gate, G2).
     const el = fromWire({ ...answer, type: answer.type || row.type });
     const take = this.isNewer(el);
@@ -202,7 +207,7 @@ export class WorldSession {
     // landed, are laid over those bases, so their 412 judges only what changed elsewhere since (this
     // person's own earlier write never reads as someone else's).
     const written = new Set([...Object.keys(row.values), ...(row.photo ? ['image_url'] : [])]);
-    for (const f of [...written]) if (PAIR_PARTNER[f]) written.add(PAIR_PARTNER[f]);
+    if (wrote) for (const f of [...written]) if (PAIR_PARTNER[f]) written.add(PAIR_PARTNER[f]);
     // Kept for a row made later from a copy drawn before this landing (a sheet held open across it, a
     // sort plan fixed before it): `edit()` lays these fields over that base too.
     const landed: Record<string, unknown> = {};
@@ -1616,7 +1621,9 @@ export class WorldSession {
         }
       }
       if (Object.keys(row.values).every((f) => sameValue(row.values[f], current[f]))) {
-        await this.settle(row, current);
+        // Nothing of this row's is sent: only its own columns are this person's, never a pair partner
+        // keel's copy holds (another writer may have moved it).
+        await this.settle(row, current, false);
         return false;
       }
       const moved = movedFields(row, current);

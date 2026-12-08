@@ -88,6 +88,8 @@ const EXPECTED: Record<string, string[]> = {
   'sheet-held-across-conflict-joins-row-drawn-from-it': ['P-late E1.traits: T3 dropped from the list'],
   'keep-mine-rebases-row-drawn-from-row-ahead': [],
   'delete-behind-a-waiting-edit': [],
+  'pair-type-already-there-then-target-behind': [],
+  'pair-type-already-there-then-target-saved': [],
 };
 
 /**
@@ -106,6 +108,9 @@ const EXPECTED_CARDS: Record<string, string[]> = {
   'pair-both-written-target-moved-theirs': ['P1.element_type theirs: Yours L3 (character) | Changed elsewhere L1 (location)'],
   'pair-both-moved-mine': ['P1.element_type mine: Yours L3 (character) | Changed elsewhere L1 (ability)'],
   'pair-both-moved-theirs': ['P1.element_type theirs: Yours L3 (character) | Changed elsewhere L1 (ability)'],
+  // The owner's move of the target comes back as a card, the type this person wrote never read as theirs.
+  'pair-type-already-there-then-target-behind': ['P1.element_id theirs: Yours L1 (location) | Changed elsewhere L3 (location)'],
+  'pair-type-already-there-then-target-saved': ['P1.element_id theirs: Yours L1 (location) | Changed elsewhere L3 (location)'],
 };
 
 /** Where the Pin's pair ends: the side the card showed, whole. */
@@ -119,6 +124,8 @@ const EXPECTED_PIN: Record<string, string> = {
   'pair-both-moved-mine': 'character L3',
   'pair-both-moved-theirs': 'ability L1',
   'delete-behind-a-waiting-edit': 'deleted',
+  'pair-type-already-there-then-target-behind': 'location L3',
+  'pair-type-already-there-then-target-saved': 'location L3',
 };
 
 setBuildBehind(false);
