@@ -209,14 +209,17 @@ export class WorldSession {
     for (const f of written) landed[f] = (el as Record<string, unknown>)[f];
     const log = [...(this.ownLanded.get(row.id) ?? []), { seq: Number(el.change_seq ?? 0), values: landed }];
     this.ownLanded.set(row.id, log.slice(-OWN_LANDED_KEPT));
-    for (const r of this.outbox) {
-      if (r.id !== row.id || !r.base || r.lateBase || seqOf(r) < seqOf(row)) continue;
+    // Laid over in memory first, then the rows still in the outbox written in one transaction, each only
+    // while the store holds it: a row a delete let go meanwhile is never written back.
+    const behind = this.outbox.filter((r) => r.id === row.id && !!r.base && !r.lateBase && seqOf(r) > seqOf(row));
+    for (const r of behind) {
       const laid: Record<string, unknown> = { ...r.base };
       for (const f of written) laid[f] = (el as Record<string, unknown>)[f];
       r.base = laid as OwElement;
       if (this.writing.has(r)) this.rewrite.add(r);
-      else await db.putOutboxRow(this.id, r);
     }
+    const keyed = behind.filter((r) => !this.writing.has(r));
+    if (keyed.length) await db.putOutboxRowsStill(this.id, keyed);
   }
   /** Deleted from this phone this session: their links stay hidden until keel's scrubbed copies arrive. */
   private deletedHere = new Set<string>();

@@ -385,6 +385,23 @@ export async function putOutboxRowsFolding(worldId: string, rows: OutboxRow[], f
   return puts.map((p) => p.result as number);
 }
 
+/**
+ * Rows written again, in one transaction, each only while the store still holds its key: a row let go
+ * meanwhile (a delete queued in an earlier transaction) is never written back.
+ */
+export async function putOutboxRowsStill(worldId: string, rows: OutboxRow[]): Promise<void> {
+  const db = await world(worldId);
+  const t = db.transaction('outbox', 'readwrite');
+  const st = t.objectStore('outbox');
+  for (const r of rows) {
+    const there = st.getKey(r.seq!);
+    there.onsuccess = () => {
+      if (there.result !== undefined) st.put(r);
+    };
+  }
+  await done(t);
+}
+
 export async function deleteOutboxRow(worldId: string, seq: number): Promise<void> {
   const db = await world(worldId);
   const t = db.transaction('outbox', 'readwrite');

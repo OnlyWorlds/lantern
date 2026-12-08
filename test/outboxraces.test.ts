@@ -124,3 +124,67 @@ describe('Delete while an edit of the element is being written to the store', ()
     expect(shape(await db.outboxRows(id))).toEqual([['patch', 'traits']]);
   });
 });
+
+describe("Delete while a landing lays its fields over the rows behind it", () => {
+  it('never writes back a row the delete let go', async () => {
+    const { s, id, keel } = await world();
+    // The first PATCH is held at keel while two rows wait behind it.
+    let releaseX!: () => void;
+    const heldX = new Promise<void>((r) => (releaseX = r));
+    let xIn!: () => void;
+    const xInside = new Promise<void>((r) => (xIn = r));
+    let holdNext = true;
+    globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      if ((init.method ?? 'GET').toUpperCase() === 'PATCH' && holdNext) {
+        holdNext = false;
+        xIn();
+        await heldX;
+      }
+      return keel.fetch(input, init);
+    }) as typeof fetch;
+    await s.edit('E1', { description: 'x' }, s.serverCopy('E1'), s.writeSeal('E1', 'description'));
+    await xInside;
+    await s.edit('E1', { traits: ['T1', 'T2'] }, s.serverCopy('E1'), s.writeSeal('E1', 'traits'));
+    await s.edit('E1', { abilities: ['A1', 'A2'] }, s.serverCopy('E1'), 'another-copy');
+    expect(shape(s.outbox)).toEqual([['patch', 'description'], ['patch', 'traits'], ['patch', 'abilities']]);
+    // The landing's store write for the rows behind it is held; Delete is pressed meanwhile.
+    const behind = s.outbox.find((r) => 'traits' in r.values)!;
+    const g = hold((a) => a.some((x) => x === behind || (Array.isArray(x) && x.includes(behind))));
+    releaseX();
+    await g.inside;
+    await expect(s.remove('E1')).resolves.toBe(true);
+    g.release();
+    await s.flush();
+    expect(shape(await db.outboxRows(id)).filter(([op]) => op !== 'delete')).toEqual([]);
+    // A reload finds no edit of the element ahead of its delete.
+    forgetSession(id);
+    const again = await openWorld(id);
+    expect(shape(again.outbox).filter(([op]) => op !== 'delete')).toEqual([]);
+  });
+
+  it('lays the landing over every row still waiting behind it, in the store too', async () => {
+    const { s, id, keel } = await world();
+    let releaseX!: () => void;
+    const heldX = new Promise<void>((r) => (releaseX = r));
+    let xIn!: () => void;
+    const xInside = new Promise<void>((r) => (xIn = r));
+    let holdNext = true;
+    globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      if ((init.method ?? 'GET').toUpperCase() === 'PATCH' && holdNext) {
+        holdNext = false;
+        xIn();
+        await heldX;
+      }
+      return keel.fetch(input, init);
+    }) as typeof fetch;
+    await s.edit('E1', { description: 'x' }, s.serverCopy('E1'), s.writeSeal('E1', 'description'));
+    await xInside;
+    setPin(s.rec, undefined);
+    await s.edit('E1', { traits: ['T1', 'T2'] }, s.serverCopy('E1'), s.writeSeal('E1', 'traits'));
+    await s.edit('E1', { abilities: ['A1', 'A2'] }, s.serverCopy('E1'), 'another-copy');
+    releaseX();
+    await s.flush();
+    const bases = (await db.outboxRows(id)).map((r) => (r.base as Record<string, unknown> | undefined)?.description);
+    expect(bases).toEqual(['x', 'x']);
+  });
+});
