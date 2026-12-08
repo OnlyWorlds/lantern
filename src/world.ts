@@ -1285,7 +1285,13 @@ export class WorldSession {
       const seqs = await db.putOutboxRowsFolding(this.id, puts, taken.map((r) => r.seq!));
       if (made) made.seq = seqs[puts.indexOf(made)];
     } catch (e) {
-      if (made) this.outbox = this.outbox.filter((r) => r !== made);
+      // The new row goes, and the screen with it: a redraw during the write laid it over the view.
+      if (made) {
+        this.outbox = this.outbox.filter((r) => r !== made);
+        this.rewrite.delete(made);
+        this.rebuild();
+        this.emit();
+      }
       throw e;
     } finally {
       if (made) this.writing.delete(made);

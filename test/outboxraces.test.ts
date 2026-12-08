@@ -188,3 +188,22 @@ describe("Delete while a landing lays its fields over the rows behind it", () =>
     expect(bases).toEqual(['x', 'x']);
   });
 });
+
+describe('An edit the store refuses', () => {
+  it('leaves the screen as it was, a redraw during the write notwithstanding', async () => {
+    const { s, keel } = await world();
+    keel.offline = true;
+    const g = hold(() => true, { fail: true });
+    const p = s.edit('E1', { description: 'mine' }, s.serverCopy('E1'), s.writeSeal('E1', 'description'));
+    await g.inside;
+    // Something else arrives meanwhile and the view is rebuilt, the new row laid over it.
+    keel.offline = false;
+    keel.ownerPut({ ...keel.els.get('A1')!, name: 'A1 renamed' });
+    await s.pull(true);
+    expect(s.get('E1')?.description).toBe('mine');
+    g.release();
+    await expect(p).rejects.toThrow('the store refused the write');
+    expect(s.outbox).toEqual([]);
+    expect(s.get('E1')?.description).toBe('d0');
+  });
+});
