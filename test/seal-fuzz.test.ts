@@ -114,7 +114,8 @@ describe('the seal fuzzer: fixed cases', () => {
   for (const name of Object.keys(CASES)) {
     it(name, async () => {
       const { violations, cards, pin } = await runSeq(caseSeq(name));
-      expect(lines(violations)).toEqual(EXPECTED[name]);
+      // S (a needless card) is counted by the runs, not pinned here.
+      expect(lines(violations.filter((v) => v.rule !== 'S'))).toEqual(EXPECTED[name]);
       expect(cards).toEqual(EXPECTED_CARDS[name] ?? []);
       if (name in EXPECTED_PIN) expect(pin).toBe(EXPECTED_PIN[name]);
     });
@@ -221,7 +222,7 @@ describe('the seal fuzzer: random sequences', () => {
       }
     }
     const failing = failingOf(seeds);
-    const out = { n, seed0, maxLen, plant: plant ?? null, ms: Date.now() - t0, counts, seeds: Object.fromEntries(Object.entries(seeds).map(([r, xs]) => [r, xs.slice(0, 200)])), failing };
+    const out = { n, seed0, maxLen, plant: plant ?? null, ms: Date.now() - t0, counts, life, seeds: Object.fromEntries(Object.entries(seeds).map(([r, xs]) => [r, xs.slice(0, 200)])), failing };
     if (process.env.FUZZ_OUT) writeFileSync(process.env.FUZZ_OUT, JSON.stringify(out, null, 1));
     // A failure is shown shrunk and traced, its first seed per rule.
     const shown: string[] = [];

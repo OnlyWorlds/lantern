@@ -193,7 +193,12 @@ interface Sheet {
   lo: Set<string>;
   /** The seals of the copies the phone held as the sheet opened. */
   seals: unknown[];
+  /** The draw's place among the phone's shows, after its own (S). */
+  at: number;
 }
+
+/** The columns a card's row shows: a Pin's pair both, any other field itself. */
+const cardColumns = (f: string): string[] => (f === 'element_type' || f === 'element_id' ? ['element_type', 'element_id'] : [f]);
 
 /** One draw's record for P: what the copies left out, and the copies' seals. */
 interface Draw {
@@ -251,6 +256,9 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
   let intent = 0;
   let drawCtx: Draw | null = null;
   const planDraws = new Map<string, Draw>();
+  // S: the draw's tick for the edit being saved (a sheet's open), and for each plan field's fixing.
+  let atCtx: number | undefined;
+  const planAt = new Map<string, number>();
   const origEdit = s.edit.bind(s);
   s.edit = async (eid, values, base, seal, photo) => {
     const n = ++intent;
@@ -259,9 +267,12 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
       const lf = f === 'element_type' ? 'element_id' : f;
       const d = drawCtx ?? planDraws.get(`${eid}.${lf}`);
       if (d) keel.intendDraw(n, lf, d.lo, d.seals);
+      const at = atCtx ?? planAt.get(`${eid}.${f}`);
+      if (at !== undefined) keel.intendAt(n, f, at);
     }
     drawCtx = null;
-    if (trace) log.push(`    edit#${n}(${eid}, ${JSON.stringify(values)}, seal=${seal ?? 'null'})`);
+    atCtx = undefined;
+    if (trace) log.push(`    edit#${n}(${eid}, ${JSON.stringify(values)}, seal=${seal ?? 'null'}) on: ${snapshot()}`);
     const blind = plant === 'hostblind' ? s.outbox.filter((r) => r.id === eid && r.state === 'refused' && r.keepsText) : [];
     if (blind.length) s.outbox = s.outbox.filter((r) => !blind.includes(r));
     try {
@@ -293,9 +304,12 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
     const el = s.get(eid) as Record<string, unknown> | undefined;
     if (!el) return null;
     const start = el[f];
-    const sh: Sheet = { id: eid, f, start, base: s.serverCopy(eid), seal: s.writeSeal(eid, f), lo: new Set(), seals: copySeals(eid) };
+    const sh: Sheet = { id: eid, f, start, base: s.serverCopy(eid), seal: s.writeSeal(eid, f), lo: new Set(), seals: copySeals(eid), at: 0 };
     if (LINKS.has(f)) keel.draw(eid, f, start);
     keel.showValue(eid, f, start);
+    // A Pin's type sheet shows the pair's target too.
+    if (f === 'element_type') keel.showValue(eid, 'element_id', el.element_id);
+    sh.at = keel.tick;
     sh.lo = noteCopies(eid, f === 'element_type' ? 'element_id' : f);
     // A Pin's type is text to the SDK and a link column to keel: its sheet is read beside the pair's id.
     if (f === 'element_type') keel.draw(eid, 'element_id', el.element_id);
@@ -331,6 +345,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
     }
     try {
       drawCtx = { lo: sh.lo, seals: sh.seals };
+      atCtx = sh.at;
       await s.edit(sh.id, { [sh.f]: value }, sh.base, sh.seal);
     } catch (e) {
       if (trace) log.push(`    edit threw: ${(e as Error).message}`);
@@ -354,10 +369,11 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
     }
     for (const [f, xs] of watch) keel.watchKeep(row.id, f, xs);
     for (const f of moved) if (LINKS.has(f)) keel.shownInConflict(row.id, f, row.current![f]);
-    for (const f of moved) keel.showValue(row.id, f, row.current![f]);
+    for (const f of moved) for (const g of cardColumns(f)) keel.showValue(row.id, g, row.current![g]);
     // The card shows a Pin's moved type with its target (src/pairshown.ts).
     if (moved.includes('element_type')) keel.shownInConflict(row.id, 'element_id', row.current!.element_id);
     record(row, moved, 'mine');
+    judgeCard(row, moved);
     answered++;
     if (plant === 'keepk') row.seal = typeof row.current?.left_out_seal === 'string' ? row.current.left_out_seal : null;
     return s.resolve(row, moved);
@@ -371,11 +387,17 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
     }
   };
 
+  // S: a card whose every moved field only this person's own writes moved since its draw.
+  const judgeCard = (row: Row, moved: string[]) => {
+    if (keel.needlessCard(row.id, row.values, moved, row.type)) ret.push({ rule: 'S', key: `${row.id}.${moved.join('+')}`, what: `a card moved only by this person's own writes: ${fmtRow(row)}` });
+  };
+
   // Take theirs: the same card was on the screen (O reads what it showed).
   const takeTheirs = (row: Row) => {
     const moved = movedFields(row, row.current!);
-    for (const f of moved) keel.showValue(row.id, f, row.current![f]);
+    for (const f of moved) for (const g of cardColumns(f)) keel.showValue(row.id, g, row.current![g]);
     record(row, moved, 'theirs');
+    judgeCard(row, moved);
     answered++;
     return s.resolve(row, []);
   };
@@ -427,6 +449,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
           if (w.op !== 'edit') continue;
           for (const f of Object.keys(w.values)) {
             keel.showValue(w.id, f, s.get(w.id)?.[f]);
+            planAt.set(`${w.id}.${f}`, keel.tick);
             if (LINKS.has(f)) keel.draw(w.id, f, s.get(w.id)?.[f]), planDraws.set(`${w.id}.${f}`, { lo: noteCopies(w.id, f), seals: copySeals(w.id) });
           }
         }

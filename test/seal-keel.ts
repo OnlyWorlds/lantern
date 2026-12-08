@@ -40,11 +40,13 @@ export const PAIR: Record<string, [string, string]> = { pin: ['element_type', 'e
  * PK: an id the row's own copy left out, still hidden at Keep mine, dropped.
  * Q: an older value of the person's landing after a newer one of theirs.
  * L: a fixed host refusal that never sends, or an outbox that never goes quiet.
+ * S: a needless conflict card: every field it moved was moved only by the phone's own writes landing,
+ *    no other writer having touched it since the draw that made the row's value (counted, never a failure).
  * O: a value another writer wrote to a field that is not a link (a text), overwritten by the phone
  *    with no conflict card shown for it and never drawn by the edit that wrote over it.
  */
 export interface Violation {
-  rule: 'P' | 'P-card' | 'P-late' | 'P-cap' | 'PK' | 'Q' | 'L' | 'O';
+  rule: 'P' | 'P-card' | 'P-late' | 'P-cap' | 'PK' | 'Q' | 'L' | 'O' | 'S';
   key: string;
   what: string;
 }
@@ -55,6 +57,8 @@ export interface Landing {
   value: string;
   /** keel's stamp of the write. */
   at: number;
+  /** Its place among the phone's draws and shows (S). */
+  tick: number;
 }
 
 export class SealKeel {
@@ -151,13 +155,42 @@ export class SealKeel {
     if (seals) this.drawSeals.set(`${n}|${f}`, new Set(seals));
   }
 
+  /** A counter of the phone's draws and shows, so "shown before the draw" has an order (S). */
+  tick = 0;
+  /** intent n's draw: (field) -> the tick when its sheet opened or its plan was fixed (S). */
+  drawTick = new Map<string, number>();
+  intendAt(n: number, f: string, at: number): void {
+    this.drawTick.set(`${n}|${f}`, at);
+  }
+
+  /**
+   * S at a conflict card: every moved field (a pair's both columns) took a write of the phone's own
+   * since the draw that made the row's value, and none from another writer. Such a card asks the person
+   * about their own writes only.
+   */
+  needlessCard(id: string, values: Record<string, unknown>, moved: string[], type: string): boolean {
+    if (!moved.length) return false;
+    for (const f of moved) {
+      const k = SealKeel.key(id, f);
+      const vk = JSON.stringify(values[f] ?? null);
+      const exact = this.intents.get(k)?.get(vk);
+      const n = exact !== undefined && exact >= 0 ? exact : this.firstIntent.get(`${k}|${vk}`);
+      const drawn = n !== undefined ? this.drawTick.get(`${n}|${f}`) : undefined;
+      if (drawn === undefined) return false;
+      const cols = PAIR[type]?.includes(f) ? PAIR[type] : [f];
+      const since = cols.flatMap((c) => this.landings.get(SealKeel.key(id, c)) ?? []).filter((l) => l.tick > drawn);
+      if (!since.some((l) => l.by === 'phone') || since.some((l) => l.by === 'owner')) return false;
+    }
+    return true;
+  }
+
   /** (el.field) -> every value the phone showed for the field (a sheet's open, a plan's fixing, a conflict card), with keel's stamp then (O). */
-  shownValues = new Map<string, { v: string; at: number }[]>();
+  shownValues = new Map<string, { v: string; at: number; tick: number }[]>();
   showValue(id: string, f: string, value: unknown): void {
     const k = SealKeel.key(id, f);
     let list = this.shownValues.get(k);
     if (!list) this.shownValues.set(k, (list = []));
-    list.push({ v: JSON.stringify(value ?? null), at: this.seq });
+    list.push({ v: JSON.stringify(value ?? null), at: this.seq, tick: ++this.tick });
   }
 
   /** O at the landing: a text another writer wrote, written over though the phone never showed it since. */
@@ -326,7 +359,7 @@ export class SealKeel {
       const n = this.intents.get(k)?.get(JSON.stringify(sentValue ?? null));
       intent = n !== undefined && n >= 0 ? n : null;
     }
-    list.push({ intent, by, value: JSON.stringify(value ?? null), at: this.seq });
+    list.push({ intent, by, value: JSON.stringify(value ?? null), at: this.seq, tick: ++this.tick });
   }
 
   /** P at the landing that would lose an id: checked against what the phone drew before it. */
