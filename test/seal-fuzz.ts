@@ -762,6 +762,13 @@ export const CASES: Record<string, Omit<Seq, 'seed'> & { seed?: number }> = {
     hidden: ['L1'],
     steps: [{ k: 'edit', el: 'E1', f: 'location', set: 'L1' }, { k: 'pinOff' }, { k: 'promote' }, { k: 'poll' }, { k: 'edit', el: 'E1', f: 'location', set: 'L2' }, { k: 'edit', el: 'E1', f: 'location', set: null }],
   },
+  // A sheet opened before a sort plan's row on the same element, saved while that row is still sending:
+  // the row lands during the new row's own write, and its text must never read as someone else's.
+  'save-while-plan-row-lands': {
+    hidden: [],
+    steps: [{ k: 'open', el: 'E1', f: 'description' }, { k: 'open', el: 'E2', f: 'description' }, { k: 'fix', rows: [{ el: 'E2', f: 'abilities', add: 'A2' }, { el: 'E2', f: 'description' }] }],
+    seed: 448,
+  },
   // A Pin's pair is one card row: the row writes both columns, keel moved only the target.
   'pair-both-written-target-moved-mine': {
     hidden: [],

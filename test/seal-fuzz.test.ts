@@ -75,6 +75,7 @@ const EXPECTED: Record<string, string[]> = {
   'drawn-then-hidden': [],
   'sheet-over-own-conflict-owner-text': [],
   'seen-after-promotion-then-cleared': [],
+  'save-while-plan-row-lands': [],
   'pair-both-written-target-moved-mine': [],
   'pair-both-written-target-moved-theirs': [],
   'pair-both-moved-mine': [],
@@ -100,6 +101,9 @@ const EXPECTED_CARDS: Record<string, string[]> = {
 };
 
 /** Where the Pin's pair ends: the side the card showed, whole. */
+/** Cases where only this person's own writes moved anything: no conflict card at all. */
+const NO_CARD = new Set(['save-while-plan-row-lands']);
+
 const EXPECTED_PIN: Record<string, string> = {
   'pair-type-over-moved-target': 'character L2',
   'pair-both-written-target-moved-mine': 'character L3',
@@ -113,11 +117,12 @@ setBuildBehind(false);
 describe('the seal fuzzer: fixed cases', () => {
   for (const name of Object.keys(CASES)) {
     it(name, async () => {
-      const { violations, cards, pin } = await runSeq(caseSeq(name));
-      // S (a needless card) is counted by the runs, not pinned here.
+      const { violations, cards, pin, stats } = await runSeq(caseSeq(name));
+      // S (a needless card) is counted by the runs, not pinned here, except where a case says no card.
       expect(lines(violations.filter((v) => v.rule !== 'S'))).toEqual(EXPECTED[name]);
       expect(cards).toEqual(EXPECTED_CARDS[name] ?? []);
       if (name in EXPECTED_PIN) expect(pin).toBe(EXPECTED_PIN[name]);
+      if (NO_CARD.has(name)) expect(stats.cards, 'conflict cards').toBe(0);
     });
   }
 });

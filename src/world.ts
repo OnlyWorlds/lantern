@@ -85,6 +85,9 @@ function sameValue(a: unknown, b: unknown): boolean {
 /** A generic pair's columns (keel's generic_pairs): a seal names the id, a write of the type alone keeps the pair. */
 const PAIR_PARTNER: Record<string, string> = { element_type: 'element_id', element_id: 'element_type' };
 
+/** A row's place in the outbox: one still being written has no key yet and is the newest. */
+const seqOf = (r: OutboxRow): number => r.seq ?? Number.MAX_SAFE_INTEGER;
+
 /** A row writes the field: its value, its pair partner (one link to keel), or a picture for `image_url`. */
 function rowHolds(r: OutboxRow, field: string): boolean {
   const partner = PAIR_PARTNER[field];
@@ -186,15 +189,20 @@ export class WorldSession {
     const written = new Set([...Object.keys(row.values), ...(row.photo ? ['image_url'] : [])]);
     for (const f of [...written]) if (PAIR_PARTNER[f]) written.add(PAIR_PARTNER[f]);
     for (const r of this.outbox) {
-      if (r.id !== row.id || !r.base || r.lateBase || (r.seq ?? 0) < (row.seq ?? 0)) continue;
+      if (r.id !== row.id || !r.base || r.lateBase || seqOf(r) < seqOf(row)) continue;
       const laid: Record<string, unknown> = { ...r.base };
       for (const f of written) laid[f] = (el as Record<string, unknown>)[f];
       r.base = laid as OwElement;
-      await db.putOutboxRow(this.id, r);
+      if (this.writing.has(r)) this.rewrite.add(r);
+      else await db.putOutboxRow(this.id, r);
     }
   }
   /** Deleted from this phone this session: their links stay hidden until keel's scrubbed copies arrive. */
   private deletedHere = new Set<string>();
+  /** Rows `edit()` has put in the outbox and is still writing to the store (no key yet). */
+  private writing = new Set<OutboxRow>();
+  /** Rows changed in memory while being written: written again once the store has given the key. */
+  private rewrite = new Set<OutboxRow>();
   /** Ids whose send settled while a fresh read was walking; the swap keeps their answers. */
   private settledDuringWalk: Set<string> | null = null;
   outbox: OutboxRow[] = [];
@@ -547,7 +555,7 @@ export class WorldSession {
   private rebuild(): void {
     this.view = new Map(this.truth);
     const gone = new Set(this.deletedHere);
-    for (const row of [...this.outbox].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))) {
+    for (const row of [...this.outbox].sort((a, b) => seqOf(a) - seqOf(b))) {
       // A row the web host refused stays on the screen: the person's own text, to change and send again.
       if (row.state === 'refused' && !row.keepsText) continue;
       if (row.op === 'delete') {
@@ -1070,7 +1078,7 @@ export class WorldSession {
     let newest: OutboxRow | undefined;
     for (const r of this.outbox) {
       if (r.id !== id || r.op === 'delete' || (r.state === 'refused' && !r.keepsText)) continue;
-      if (rowHolds(r, field) && (!newest || (r.seq ?? 0) > (newest.seq ?? 0))) newest = r;
+      if (rowHolds(r, field) && (!newest || seqOf(r) > seqOf(newest))) newest = r;
     }
     if (newest) return sealText(newest.seal);
     return sealOf(this.truth.get(id)) ?? null;
@@ -1134,7 +1142,7 @@ export class WorldSession {
       // row then takes only the edit's fields no later row holds, and only when its seal is the edit's.
       // A host row the strike leaves empty goes; one the strike or the edit changed is sent again.
       const host = hostAny;
-      const later = this.outbox.filter((r) => r.id === id && r !== host && (r.seq ?? 0) > (host.seq ?? 0));
+      const later = this.outbox.filter((r) => r.id === id && r !== host && seqOf(r) > seqOf(host));
       const heldLater = new Set(later.flatMap((r) => [...Object.keys(r.values), ...(r.photo ? ['image_url'] : [])]));
       const mine: Record<string, unknown> = {};
       rest = {};
@@ -1178,7 +1186,7 @@ export class WorldSession {
       const editFields = [...Object.keys(rest), ...(restPhoto ? ['image_url'] : [])];
       const baseFits = (r: OutboxRow) =>
         !baseAtOpen || editFields.every((f) => rowHolds(r, f)) || (!r.lateBase && !!r.base && (r.base.change_seq ?? 0) <= (baseAtOpen.change_seq ?? 0));
-      if (last && last !== hostAny && last.state === 'waiting' && same(last) && baseFits(last)) {
+      if (last && last !== hostAny && last.state === 'waiting' && !this.writing.has(last) && same(last) && baseFits(last)) {
         mergeInto(last, rest, restPhoto);
         puts.push(last);
       } else {
@@ -1223,12 +1231,24 @@ export class WorldSession {
         puts.push(made);
       }
     }
-    // The rows written and the rows folded, replaced or emptied, in one transaction.
-    const seqs = await db.putOutboxRowsFolding(this.id, puts, taken.map((r) => r.seq!));
+    // The new row is in the outbox before the store write (all in memory before any await): a row
+    // ahead that lands meanwhile lays its fields over its base. Until the store gives it its key it is
+    // never sent, joined or folded, and a change laid over it meanwhile is written again after.
     if (made) {
-      made.seq = seqs[puts.indexOf(made)];
       this.outbox.push(made);
+      this.writing.add(made);
     }
+    // The rows written and the rows folded, replaced or emptied, in one transaction.
+    try {
+      const seqs = await db.putOutboxRowsFolding(this.id, puts, taken.map((r) => r.seq!));
+      if (made) made.seq = seqs[puts.indexOf(made)];
+    } catch (e) {
+      if (made) this.outbox = this.outbox.filter((r) => r !== made);
+      throw e;
+    } finally {
+      if (made) this.writing.delete(made);
+    }
+    if (made && this.rewrite.delete(made)) await db.putOutboxRow(this.id, made);
     this.rebuild();
     this.emit();
     void this.flush();
@@ -1379,7 +1399,7 @@ export class WorldSession {
 
   private async doFlush(): Promise<void> {
     if (buildBehind || this.retired) return;
-    const rows = this.outbox.filter((r) => r.state === 'waiting').sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+    const rows = this.outbox.filter((r) => r.state === 'waiting').sort((a, b) => seqOf(a) - seqOf(b));
     if (!rows.length) return;
     // keel asked for a wait (429): nothing goes before it ends, whoever asked for this flush (the poll,
     // a new save, Send now, Try again). The flush comes back by itself when it ends.
@@ -1402,11 +1422,11 @@ export class WorldSession {
     const c = this.client(true);
     // Per element, in order: a row waits while an earlier row for the same element is unsettled.
     const blocked = new Set<string>();
-    for (const row of [...this.outbox].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))) {
+    for (const row of [...this.outbox].sort((a, b) => seqOf(a) - seqOf(b))) {
       if (buildBehind) break;
       // Gone while an earlier send ran: settled, or folded into another row by an edit (never sent twice).
       if (!this.outbox.includes(row)) continue;
-      if (row.state !== 'waiting' || blocked.has(row.id)) {
+      if (row.state !== 'waiting' || blocked.has(row.id) || this.writing.has(row)) {
         blocked.add(row.id);
         continue;
       }
@@ -1703,14 +1723,14 @@ export class WorldSession {
   /** The element's newest outbox row. */
   private lastRowFor(id: string): OutboxRow | undefined {
     let last: OutboxRow | undefined;
-    for (const r of this.outbox) if (r.id === id && (!last || (r.seq ?? 0) > (last.seq ?? 0))) last = r;
+    for (const r of this.outbox) if (r.id === id && (!last || seqOf(r) > seqOf(last))) last = r;
     return last;
   }
 
   /** A newer picture, a clear or a delete waits behind `row` for its element: `row`'s own picture is moot. */
   private pictureSuperseded(row: OutboxRow): boolean {
     return this.outbox.some(
-      (r) => r !== row && r.id === row.id && (r.seq ?? 0) > (row.seq ?? 0) && (r.photo || 'image_url' in r.values || (r.op === 'delete' && r.state === 'waiting')),
+      (r) => r !== row && r.id === row.id && seqOf(r) > seqOf(row) && (r.photo || 'image_url' in r.values || (r.op === 'delete' && r.state === 'waiting')),
     );
   }
 
@@ -1721,14 +1741,16 @@ export class WorldSession {
    * picture wins, as in edit()), so an older picture can never land after it.
    */
   private foldBehind(row: OutboxRow): OutboxRow[] {
-    const after = this.outbox.filter((r) => r !== row && r.id === row.id && (r.seq ?? 0) > (row.seq ?? 0)).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+    const after = this.outbox.filter((r) => r !== row && r.id === row.id && seqOf(r) > seqOf(row)).sort((a, b) => seqOf(a) - seqOf(b));
     const taken: OutboxRow[] = [];
     for (const r of after) {
+      // A row still being written has no key to fold by: the fold stops there, and every row after it keeps its place.
+      if (this.writing.has(r)) break;
       if (r.op !== 'patch' || r.state !== 'waiting') continue;
       // An edit made on another copy keeps its own seal, and every row after it keeps its place.
       if (sealText(r.seal) !== sealText(row.seal)) break;
       if (r.photo || 'image_url' in r.values) {
-        for (const p of after) if ((p.seq ?? 0) < (r.seq ?? 0) && isLonePicture(p) && !taken.includes(p)) taken.push(p);
+        for (const p of after) if (seqOf(p) < seqOf(r) && isLonePicture(p) && !taken.includes(p)) taken.push(p);
       }
       mergeInto(row, r.values, r.photo);
       taken.push(r);
@@ -1746,7 +1768,7 @@ export class WorldSession {
    * folded into it are one transaction.
    */
   private async keepRefused(row: OutboxRow, error: string): Promise<boolean> {
-    if (row.op !== 'delete' && this.outbox.some((r) => r !== row && r.id === row.id && (r.seq ?? 0) > (row.seq ?? 0) && r.op === 'delete' && r.state === 'waiting')) {
+    if (row.op !== 'delete' && this.outbox.some((r) => r !== row && r.id === row.id && seqOf(r) > seqOf(row) && r.op === 'delete' && r.state === 'waiting')) {
       this.outbox = this.outbox.filter((r) => r !== row);
       await db.settleOutboxRow(this.id, row.seq!, null);
       return false;
@@ -1802,7 +1824,7 @@ export class WorldSession {
   waitingState(): WaitingState {
     const refused = this.outbox.filter((r) => r.state === 'refused');
     const waiting = this.outbox.filter((r) => r.state === 'waiting' || r.state === 'sending');
-    const held = waiting.filter((r) => refused.some((q) => q.id === r.id && (q.seq ?? 0) < (r.seq ?? 0))).length;
+    const held = waiting.filter((r) => refused.some((q) => q.id === r.id && seqOf(q) < seqOf(r))).length;
     return { waiting: waiting.length, held, wait: this.waitRuns(), pinKnown: this.pinKnown(), askPin: this.needPin && !this.pinKnown() && waiting.length > 0 };
   }
 
