@@ -17,6 +17,8 @@ const counts = {};
 const life = {};
 const failing = {};
 const seen = {};
+// The sequences no taught shape went into: the generator's own, comparable across its versions.
+const plain = { n: 0, cards: 0, counts: {} };
 let ms = 0;
 let bad = false;
 for (let from = seed0; from < seed0 + total; from += chunk) {
@@ -38,6 +40,11 @@ for (let from = seed0; from < seed0 + total; from += chunk) {
   ms += res.ms;
   for (const [rule, c] of Object.entries(res.counts)) counts[rule] = (counts[rule] ?? 0) + c;
   for (const [what, c] of Object.entries(res.life ?? {})) life[what] = (life[what] ?? 0) + c;
+  if (res.plain) {
+    plain.n += res.plain.n;
+    plain.cards += res.plain.cards;
+    for (const [rule, c] of Object.entries(res.plain.counts)) plain.counts[rule] = (plain.counts[rule] ?? 0) + c;
+  }
   for (const [rule, xs] of Object.entries(res.seeds)) (seen[rule] ??= []).push(...xs);
   for (const [rule, xs] of Object.entries(res.failing)) (failing[rule] ??= []).push(...xs);
   if (r.status !== 0) bad = true;
@@ -46,6 +53,7 @@ for (let from = seed0; from < seed0 + total; from += chunk) {
 console.log(`\n${total} sequences from seed ${seed0}${process.env.PLANT ? `, planted ${process.env.PLANT}` : ''}, ${Math.round(ms / 1000)} s of runs`);
 console.log(`counts (sequences with at least one finding of the rule): ${JSON.stringify(counts)}`);
 console.log(`what the runs did (totals): ${JSON.stringify(life)}${life.cards !== undefined ? `, ${(life.cards / total).toFixed(3)} conflict cards answered a sequence` : ''}`);
+if (plain.n) console.log(`the ${plain.n} sequences no taught shape went into: ${JSON.stringify(plain.counts)}, ${(plain.cards / plain.n).toFixed(3)} conflict cards answered a sequence`);
 for (const rule of ['P', 'P-card', 'PK', 'Q', 'L', 'P-cap']) if (seen[rule]) console.log(`${rule} seeds: ${seen[rule].slice(0, 40).join(', ')}${seen[rule].length > 40 ? ', ...' : ''}`);
 console.log(Object.keys(failing).length ? `FAILING past the accepted seeds: ${JSON.stringify(failing)}` : 'nothing failing past the accepted seeds');
 // A failing seed is traced by FUZZ_TRACE=<seed> on the suite; the chunks' files go.

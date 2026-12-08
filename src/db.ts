@@ -110,6 +110,13 @@ export interface OutboxRow {
   tried?: boolean;
   /** The element as it was when the edit started (patch only): the base the conflict rule compares. */
   base?: OwElement;
+  /**
+   * The stamp of the copy the base was drawn from, kept only where it is newer than the base's own
+   * stamp: a field drawn from a row ahead lowers that stamp (the If-Match sent) to the row ahead's,
+   * while the base's other fields stay the newer copy's. A field joins the row only by this stamp.
+   * Gone whenever the base is replaced whole by one copy.
+   */
+  drawnSeq?: number;
   /** The edit follows an unsettled row for the same element: its base is taken when it is sent. */
   lateBase?: boolean;
   /**

@@ -83,6 +83,10 @@ const EXPECTED: Record<string, string[]> = {
   'pair-both-written-target-moved-theirs': [],
   'pair-both-moved-mine': [],
   'pair-both-moved-theirs': [],
+  // Keep mine on the traits row drops the owner's T3 (shown on its card); the held sheet's text comes
+  // back as a card of its own, never written over the owner's.
+  'sheet-held-across-conflict-joins-row-drawn-from-it': ['P-late E1.traits: T3 dropped from the list'],
+  'keep-mine-rebases-row-drawn-from-row-ahead': [],
 };
 
 /**
@@ -213,6 +217,8 @@ describe('the seal fuzzer: random sequences', () => {
     const counts: Record<string, number> = {};
     const seeds: Record<string, number[]> = {};
     const life = { patches: 0, cards: 0, refused: 0, plans: 0 };
+    // The sequences no taught shape went into (`teach`): the generator's own, comparable across its versions.
+    const plain = { n: 0, cards: 0, counts: {} as Record<string, number> };
     const t0 = Date.now();
     for (let k = 0; k < n; k++) {
       const seq = genSeq(seed0 + k, maxLen);
@@ -221,16 +227,18 @@ describe('the seal fuzzer: random sequences', () => {
         const res = await runSeq(seq, { plant });
         violations = res.violations;
         for (const key of Object.keys(life) as (keyof typeof life)[]) life[key] += res.stats[key];
+        if (!seq.taught) (plain.n++, (plain.cards += res.stats.cards));
       } catch (e) {
         violations = [{ rule: 'L', key: 'crash', what: String((e as Error)?.stack ?? e).slice(0, 300) }];
       }
       for (const rule of new Set(violations.map((v) => v.rule))) {
         counts[rule] = (counts[rule] ?? 0) + 1;
         (seeds[rule] ??= []).push(seq.seed);
+        if (!seq.taught) plain.counts[rule] = (plain.counts[rule] ?? 0) + 1;
       }
     }
     const failing = failingOf(seeds);
-    const out = { n, seed0, maxLen, plant: plant ?? null, ms: Date.now() - t0, counts, life, seeds: Object.fromEntries(Object.entries(seeds).map(([r, xs]) => [r, xs.slice(0, 200)])), failing };
+    const out = { n, seed0, maxLen, plant: plant ?? null, ms: Date.now() - t0, counts, life, plain, seeds: Object.fromEntries(Object.entries(seeds).map(([r, xs]) => [r, xs.slice(0, 200)])), failing };
     if (process.env.FUZZ_OUT) writeFileSync(process.env.FUZZ_OUT, JSON.stringify(out, null, 1));
     // A failure is shown shrunk and traced, its first seed per rule.
     const shown: string[] = [];

@@ -91,6 +91,18 @@ const OWN_LANDED_KEPT = 20;
 /** A row's place in the outbox: one still being written has no key yet and is the newest. */
 const seqOf = (r: OutboxRow): number => r.seq ?? Number.MAX_SAFE_INTEGER;
 
+/**
+ * The stamp of the copy a row's base was drawn from: what a field joining the row is judged by. A field
+ * drawn from a row ahead lowers the base's own stamp (the If-Match sent) below it.
+ */
+const drawnSeqOf = (r: OutboxRow): number => r.drawnSeq ?? Number(r.base?.change_seq ?? 0);
+
+/** A row's base replaced whole by one copy: its If-Match stamp and its drawn stamp are that copy's. */
+function rebase(row: OutboxRow, el: OwElement): void {
+  row.base = el;
+  delete row.drawnSeq;
+}
+
 /** A row writes the field: its value, its pair partner (one link to keel), or a picture for `image_url`. */
 function rowHolds(r: OutboxRow, field: string): boolean {
   const partner = PAIR_PARTNER[field];
@@ -1190,13 +1202,14 @@ export class WorldSession {
     if (Object.keys(rest).length || restPhoto) {
       // Otherwise only the element's last row takes an edit, and only while it waits and holds the
       // same seal: an older row put back to waiting (a 412 retry) must never carry a newer value ahead
-      // of rows behind it. And a field the row does not hold joins it only when the row's base is no
-      // newer than the copy the edit was drawn against (a base taken late counts as newest), or a
-      // change made elsewhere in between would be written over unseen.
+      // of rows behind it. And a field the row does not hold joins it only when the copy the row's base
+      // was drawn from is no newer than the copy the edit was drawn against (a base taken late counts as
+      // newest), or a change made elsewhere in between would be written over unseen. That is the drawn
+      // copy's stamp, never the If-Match stamp a field drawn from a row ahead lowered.
       const last = this.lastRowFor(id);
       const editFields = [...Object.keys(rest), ...(restPhoto ? ['image_url'] : [])];
       const baseFits = (r: OutboxRow) =>
-        !baseAtOpen || editFields.every((f) => rowHolds(r, f)) || (!r.lateBase && !!r.base && (r.base.change_seq ?? 0) <= (baseAtOpen.change_seq ?? 0));
+        !baseAtOpen || editFields.every((f) => rowHolds(r, f)) || (!r.lateBase && !!r.base && drawnSeqOf(r) <= (baseAtOpen.change_seq ?? 0));
       if (last && last !== hostAny && last.state === 'waiting' && !this.writing.has(last) && same(last) && baseFits(last)) {
         mergeInto(last, rest, restPhoto);
         puts.push(last);
@@ -1215,6 +1228,7 @@ export class WorldSession {
         const holder = (f: string) => [...ahead].reverse().find((r) => rowHolds(r, f));
         const late = ahead.length > 0 && (!baseAtOpen || ahead.some((r) => r.op !== 'patch') || editFields.some((f) => { const h = holder(f); return !!h && (!h.base || !!h.lateBase); }));
         let base = late ? undefined : baseAtOpen ?? this.truth.get(id);
+        const drawnSeq = Number(base?.change_seq ?? 0);
         if (base && ahead.length) {
           const laid: Record<string, unknown> = { ...base };
           for (const f of editFields) {
@@ -1244,6 +1258,8 @@ export class WorldSession {
           type: el.type,
           id,
           base,
+          // The drawn copy's stamp, kept beside a base stamp a field from a row ahead lowered.
+          drawnSeq: base && Number(base.change_seq ?? 0) !== drawnSeq ? drawnSeq : undefined,
           lateBase: late || undefined,
           seal: sealNow,
           values: rest,
@@ -1466,7 +1482,7 @@ export class WorldSession {
     if (row.lateBase) {
       const base = this.truth.get(row.id);
       if (!base) return false; // what it follows has not landed: it waits
-      row.base = base;
+      rebase(row, base);
       row.lateBase = undefined;
       await db.putOutboxRow(this.id, row);
     }
@@ -1593,7 +1609,7 @@ export class WorldSession {
       const moved = movedFields(row, current);
       if (!moved.length && attempt < 3) {
         // The element moved, but not on anything this edit touches: send again on the new copy.
-        row.base = current;
+        rebase(row, current);
         await keep('waiting');
         return this.send(c, row, attempt + 1);
       }
@@ -1638,7 +1654,7 @@ export class WorldSession {
             await db.applyElements(this.id, [server]);
           }
           row.op = 'patch';
-          row.base = server;
+          rebase(row, server);
           row.values = Object.fromEntries(differs.map((f) => [f, row.values[f]]));
           delete row.idempotencyKey;
           await keep('waiting');
@@ -1916,7 +1932,7 @@ export class WorldSession {
       return;
     }
     row.values = values;
-    row.base = current;
+    rebase(row, current);
     row.current = undefined;
     row.state = 'waiting';
     row.error = undefined;

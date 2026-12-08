@@ -69,6 +69,8 @@ export interface Seq {
   steps: Step[];
   /** Seed the extra abilities (a fixed case past SEAL_HOLDS). */
   extra?: boolean;
+  /** The shapes `genSeq` put into the random steps (`teach`), by name. */
+  taught?: string[];
 }
 
 function rng(seed: number): () => number {
@@ -175,7 +177,41 @@ export function genSeq(seed: number, maxLen: number): Seq {
   const off = new Set(WEIGHTS.map(([k]) => k).filter((k) => k !== 'edit' && k !== 'save' && k !== 'open' && r() < 0.3));
   const focus: Focus = { el: fel, fields: [f1, pick(r, fs.filter((x) => x !== f1))], off };
   for (let i = 0; i < len; i++) steps.push(genStep(r, focus));
-  return { seed, hidden, steps };
+  return teach({ seed, hidden, steps }, fel);
+}
+
+/**
+ * Shapes too long for the random steps to meet by chance, put into a few sequences at a random place.
+ * They draw from a random stream of their own, so every sequence they leave alone is the one the
+ * generator made before them.
+ *   held-sheet-across-conflict: a text sheet held open while a link row meets a 412, a later edit of
+ *   that link drawn from it, the sheet saved, then Keep mine (or Take theirs) on the row ahead.
+ */
+export const TEACH_RATE = 0.03;
+
+function teach(seq: Seq, fel: string): Seq {
+  const t = rng(seq.seed * 104729 + 3);
+  if (t() >= TEACH_RATE) return seq;
+  const el = fel === 'P1' ? pick(t, ['E1', 'E2']) : fel;
+  const b = pick(t, ['abilities', 'traits', 'location']);
+  const target = () => pick(t, OF_TYPE[FIELD_TARGET[b]]);
+  const linkEdit = (): Step => (MULTIS.has(b) ? { k: 'edit', el, f: b, add: target() } : { k: 'edit', el, f: b, set: target() });
+  const keep = (s: Step, p = 0.85): Step[] => (t() < p ? [s] : []);
+  const shape: Step[] = [
+    ...keep({ k: 'promote' }, 0.15),
+    { k: 'open', el, f: 'description' },
+    { k: 'pinOff' },
+    linkEdit(),
+    ...keep(MULTIS.has(b) ? { k: 'owner', el, f: b, add: target() } : { k: 'owner', el, f: b, set: target() }),
+    { k: 'owner', el, f: 'description' },
+    ...keep({ k: 'poll' }),
+    { k: 'pinOn' },
+    linkEdit(),
+    { k: 'save', el, f: 'description' },
+    ...keep({ k: 'resolve', el, how: t() < 0.7 ? 'mine' : 'theirs' }),
+  ];
+  const at = Math.floor(t() * (seq.steps.length + 1));
+  return { ...seq, steps: [...seq.steps.slice(0, at), ...shape, ...seq.steps.slice(at)], taught: ['held-sheet-across-conflict'] };
 }
 
 // ---------- running one sequence ----------
@@ -803,6 +839,28 @@ export const CASES: Record<string, Omit<Seq, 'seed'> & { seed?: number }> = {
   'pair-both-moved-theirs': {
     hidden: [],
     steps: [{ k: 'pinOff' }, { k: 'edit', el: 'P1', f: 'element_type', set: 'character' }, { k: 'edit', el: 'P1', f: 'element_id', set: 'L3' }, { k: 'owner', el: 'P1', f: 'element_id', set: 'L1' }, { k: 'owner', el: 'P1', f: 'element_type', set: 'ability' }, { k: 'pinOn' }, { k: 'resolve', el: 'P1', how: 'theirs' }],
+  },
+  // A description sheet held open while a traits row meets a 412; the next traits edit follows that row,
+  // drawn from it (its If-Match stamp lowered to the row ahead's), on a newer copy that holds the owner's
+  // text. The sheet's save must not join that row: its base holds text the sheet never showed.
+  'sheet-held-across-conflict-joins-row-drawn-from-it': {
+    hidden: [],
+    steps: [
+      { k: 'pinOff' }, { k: 'open', el: 'E1', f: 'description' }, { k: 'edit', el: 'E1', f: 'traits', add: 'T2' },
+      { k: 'owner', el: 'E1', f: 'traits', add: 'T3' }, { k: 'owner', el: 'E1', f: 'description' }, { k: 'poll' }, { k: 'pinOn' },
+      { k: 'edit', el: 'E1', f: 'traits', add: 'T3' }, { k: 'save', el: 'E1', f: 'description' }, { k: 'resolve', el: 'E1', how: 'mine' },
+    ],
+  },
+  // The same row drawn from a row ahead, then Keep mine on its own card: its base is now the card's copy
+  // whole, so a sheet opened before that copy must not join it either (a co-builder: no seal keeps them apart).
+  'keep-mine-rebases-row-drawn-from-row-ahead': {
+    hidden: [],
+    steps: [
+      { k: 'promote' }, { k: 'poll' }, { k: 'pinOff' }, { k: 'edit', el: 'E1', f: 'traits', add: 'T2' }, { k: 'owner', el: 'E1', f: 'traits', add: 'T3' },
+      { k: 'poll' }, { k: 'pinOn' }, { k: 'edit', el: 'E1', f: 'traits', add: 'T3' }, { k: 'open', el: 'E1', f: 'description' }, { k: 'owner', el: 'E1', f: 'description' },
+      { k: 'resolve', el: 'E1', how: 'theirs' }, { k: 'pinOff' }, { k: 'resolve', el: 'E1', how: 'mine' },
+      { k: 'save', el: 'E1', f: 'description' }, { k: 'pinOn' },
+    ],
   },
   // Past SEAL_HOLDS: nine abilities left out, the seal names eight; a promotion before the save (so
   // none is hidden from the writer any more): the eight named are kept, the ninth is written as before.
