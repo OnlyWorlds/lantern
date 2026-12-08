@@ -1187,11 +1187,27 @@ export class WorldSession {
         // A row for this element still in the outbox (being sent, a create not landed, a conflict): this
         // edit follows it. Its base stays the copy its values were drawn against (a sheet's open, a plan's
         // fixing), so a change made elsewhere since is the 412 rule's to judge, never written over; the
-        // rows ahead lay their own fields over it as they land (`settle`). Only with no such copy, or a
-        // create or delete ahead, is its base the server's copy at the moment it is sent.
+        // rows ahead lay their own fields over it as they land (`settle`). A field the view drew from a row
+        // ahead was drawn against that row's copy, so its base is that row's base for it (the copy may
+        // hold a change made elsewhere that the view never showed). Only with no such copy, a create or
+        // delete ahead, or a row ahead holding the field with no base yet, is its base the server's copy
+        // at the moment it is sent.
         const ahead = this.outbox.filter((r) => r.id === id);
-        const late = ahead.length > 0 && (!baseAtOpen || ahead.some((r) => r.op !== 'patch'));
-        const base = late ? undefined : baseAtOpen ?? this.truth.get(id);
+        const holder = (f: string) => [...ahead].reverse().find((r) => rowHolds(r, f));
+        const late = ahead.length > 0 && (!baseAtOpen || ahead.some((r) => r.op !== 'patch') || editFields.some((f) => { const h = holder(f); return !!h && (!h.base || !!h.lateBase); }));
+        let base = late ? undefined : baseAtOpen ?? this.truth.get(id);
+        if (base && ahead.length) {
+          const laid: Record<string, unknown> = { ...base };
+          for (const f of editFields) {
+            const h = holder(f);
+            if (!h?.base) continue;
+            for (const g of [f, PAIR_PARTNER[f]].filter(Boolean)) laid[g] = (h.base as Record<string, unknown>)[g];
+            // The base is no newer than the oldest copy a field of it came from, so keel's 412 lets the
+            // rule judge it.
+            laid.change_seq = Math.min(Number(laid.change_seq ?? 0), Number(h.base.change_seq ?? 0));
+          }
+          base = laid as OwElement;
+        }
         made = {
           op: ahead.length || base ? 'patch' : 'create',
           type: el.type,

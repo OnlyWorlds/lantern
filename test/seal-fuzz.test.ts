@@ -73,6 +73,7 @@ const EXPECTED: Record<string, string[]> = {
   // The owner's text, changed after the plan was fixed, comes back as a card, never written over.
   'split-plan-owner-text': [],
   'drawn-then-hidden': [],
+  'sheet-over-own-conflict-owner-text': [],
   'seen-after-promotion-then-cleared': [],
   'pair-both-written-target-moved-mine': [],
   'pair-both-written-target-moved-theirs': [],

@@ -727,6 +727,12 @@ export const CASES: Record<string, Omit<Seq, 'seed'> & { seed?: number }> = {
     hidden: [],
     steps: [{ k: 'edit', el: 'E1', f: 'abilities', add: 'A1' }, { k: 'hide', t: 'A2' }, { k: 'poll' }, { k: 'pinOff' }, { k: 'edit', el: 'E1', f: 'abilities', add: 'A3' }, { k: 'unhide', t: 'A2' }, { k: 'poll' }, { k: 'pinOn' }],
   },
+  // A sheet opened over this person's own conflict on the field: it shows their pending value, while the
+  // copy holds the owner's later text. Their conflict let go, the new value must not write over it unseen.
+  'sheet-over-own-conflict-owner-text': {
+    hidden: [],
+    steps: [{ k: 'owner', el: 'E1', f: 'description' }, { k: 'edit', el: 'E1', f: 'description' }, { k: 'owner', el: 'E1', f: 'description' }, { k: 'poll' }, { k: 'edit', el: 'E1', f: 'description' }, { k: 'resolve', el: 'E1', how: 'theirs' }],
+  },
   // A link left out at the first read, seen after a promotion, changed and then cleared: the clear is
   // this person's own (the draw after the promotion showed it).
   'seen-after-promotion-then-cleared': {
