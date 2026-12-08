@@ -173,9 +173,9 @@ export class SealKeel {
     for (const f of moved) {
       const k = SealKeel.key(id, f);
       const vk = JSON.stringify(values[f] ?? null);
-      const exact = this.intents.get(k)?.get(vk);
-      const n = exact !== undefined && exact >= 0 ? exact : this.firstIntent.get(`${k}|${vk}`);
-      const drawn = n !== undefined ? this.drawTick.get(`${n}|${f}`) : undefined;
+      // Only a value that names one edit has one draw to judge from; a value saved twice is not judged.
+      const n = this.intents.get(k)?.get(vk);
+      const drawn = n !== undefined && n >= 0 ? this.drawTick.get(`${n}|${f}`) : undefined;
       if (drawn === undefined) return false;
       const cols = PAIR[type]?.includes(f) ? PAIR[type] : [f];
       const since = cols.flatMap((c) => this.landings.get(SealKeel.key(id, c)) ?? []).filter((l) => l.tick > drawn);
