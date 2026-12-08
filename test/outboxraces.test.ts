@@ -95,6 +95,12 @@ describe('Delete while an edit of the element is being written to the store', ()
     forgetSession(id);
     const again = await openWorld(id);
     expect(shape(again.outbox)).toEqual([['patch', 'description'], ['delete', '']]);
+    // With signal both go, in that order, and the element is gone at keel.
+    setPin(again.rec, keel.pin);
+    keel.offline = false;
+    await again.flush();
+    expect(again.outbox).toEqual([]);
+    expect(keel.els.has('E1')).toBe(false);
   });
 
   it('never lets an unsent create go while an edit of it is being written: create, edit and delete all go', async () => {

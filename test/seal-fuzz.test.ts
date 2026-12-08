@@ -87,6 +87,7 @@ const EXPECTED: Record<string, string[]> = {
   // back as a card of its own, never written over the owner's.
   'sheet-held-across-conflict-joins-row-drawn-from-it': ['P-late E1.traits: T3 dropped from the list'],
   'keep-mine-rebases-row-drawn-from-row-ahead': [],
+  'delete-behind-a-waiting-edit': [],
 };
 
 /**
@@ -117,6 +118,7 @@ const EXPECTED_PIN: Record<string, string> = {
   'pair-both-written-target-moved-theirs': 'location L1',
   'pair-both-moved-mine': 'character L3',
   'pair-both-moved-theirs': 'ability L1',
+  'delete-behind-a-waiting-edit': 'deleted',
 };
 
 setBuildBehind(false);
@@ -238,7 +240,7 @@ describe('the seal fuzzer: random sequences', () => {
     }
     const counts: Record<string, number> = {};
     const seeds: Record<string, number[]> = {};
-    const life = { patches: 0, cards: 0, refused: 0, plans: 0 };
+    const life = { patches: 0, cards: 0, refused: 0, plans: 0, deletes: 0 };
     // The sequences no taught shape went into (`teach`): the generator's own, comparable across its versions.
     const plain = { n: 0, cards: 0, counts: {} as Record<string, number> };
     const t0 = Date.now();

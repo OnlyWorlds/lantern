@@ -61,7 +61,8 @@ export type Step =
   | { k: 'offline' | 'online' | 'pinOff' | 'pinOn' | 'poll' | 'pull' | 'flush' | 'promote' | 'demote' }
   | { k: 'owner'; el: string; f: string; add?: string; rm?: string; set?: string | null }
   | { k: 'hide' | 'unhide'; t: string }
-  | { k: 'resolve'; el: string; how: 'mine' | 'theirs' | 'retry' | 'drop' };
+  | { k: 'resolve'; el: string; how: 'mine' | 'theirs' | 'retry' | 'drop' }
+  | { k: 'remove'; el: string };
 
 export interface Seq {
   seed: number;
@@ -177,7 +178,7 @@ export function genSeq(seed: number, maxLen: number): Seq {
   const off = new Set(WEIGHTS.map(([k]) => k).filter((k) => k !== 'edit' && k !== 'save' && k !== 'open' && r() < 0.3));
   const focus: Focus = { el: fel, fields: [f1, pick(r, fs.filter((x) => x !== f1))], off };
   for (let i = 0; i < len; i++) steps.push(genStep(r, focus));
-  return teach({ seed, hidden, steps }, fel);
+  return teachDelete(teach({ seed, hidden, steps }, fel), fel);
 }
 
 /**
@@ -186,6 +187,7 @@ export function genSeq(seed: number, maxLen: number): Seq {
  * generator made before them.
  *   held-sheet-across-conflict: a text sheet held open while a link row meets a 412, a later edit of
  *   that link drawn from it, the sheet saved, then Keep mine (or Take theirs) on the row ahead.
+ *   delete: the person deletes an element (`teachDelete`).
  */
 export const TEACH_RATE = 0.03;
 
@@ -212,6 +214,17 @@ function teach(seq: Seq, fel: string): Seq {
   ];
   const at = Math.floor(t() * (seq.steps.length + 1));
   return { ...seq, steps: [...seq.steps.slice(0, at), ...shape, ...seq.steps.slice(at)], taught: ['held-sheet-across-conflict'] };
+}
+
+/** delete: the person deletes an element at a random place in the sequence (a stream of its own too). */
+export const DELETE_RATE = 0.02;
+
+function teachDelete(seq: Seq, fel: string): Seq {
+  const t = rng(seq.seed * 7907 + 11);
+  if (t() >= DELETE_RATE) return seq;
+  const el = t() < 0.75 ? fel : pick(t, ['E1', 'E2', 'P1']);
+  const at = Math.floor(t() * (seq.steps.length + 1));
+  return { ...seq, steps: [...seq.steps.slice(0, at), { k: 'remove', el }, ...seq.steps.slice(at)], taught: [...(seq.taught ?? []), 'delete'] };
 }
 
 // ---------- running one sequence ----------
@@ -265,7 +278,7 @@ export interface RunOpts {
   plant?: Plant;
 }
 
-export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations: Violation[]; log: string[]; cards: string[]; pin: string; stats: { patches: number; cards: number; refused: number; plans: number } }> {
+export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations: Violation[]; log: string[]; cards: string[]; pin: string; stats: { patches: number; cards: number; refused: number; plans: number; deletes: number } }> {
   const trace = !!opts.trace;
   const plant = opts.plant;
   const keel = new SealKeel();
@@ -536,7 +549,8 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
         if (keel.role !== 'contributor') (keel.role = 'contributor'), keel.epoch++;
         break;
       case 'owner': {
-        const el = keel.els.get(st.el)!;
+        const el = keel.els.get(st.el);
+        if (!el) break;
         const next: Record<string, unknown> = { ...el };
         if (st.f === 'description' || st.f === 'name') next[st.f] = `o${i}`;
         else if (MULTIS.has(st.f)) {
@@ -555,6 +569,14 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
         break;
       case 'unhide':
         if (keel.hidden.has(st.t)) keel.hidden.delete(st.t), keel.epoch++;
+        break;
+      case 'remove':
+        // Delete, after its warning: queued like any change, sent in order.
+        try {
+          await s.remove(st.el);
+        } catch (e) {
+          if (trace) log.push(`    remove threw: ${(e as Error).message}`);
+        }
         break;
       case 'resolve': {
         const row = s.outbox.filter((r) => r.id === st.el && r.state !== 'waiting' && r.state !== 'sending').sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))[0];
@@ -645,11 +667,11 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
   }
   if (s.outbox.length) ret.push({ rule: 'L', key: 'outbox', what: `never quiet: ${snapshot()}` });
   keel.checkQ();
-  if (trace) log.push(`-- keel ends: ${['E1', 'E2', 'P1'].map((x) => `${x} ${JSON.stringify(keel.show(keel.els.get(x)!))}`).join(' · ')}`);
+  if (trace) log.push(`-- keel ends: ${['E1', 'E2', 'P1'].map((x) => `${x} ${keel.els.has(x) ? JSON.stringify(keel.show(keel.els.get(x)!)) : 'deleted'}`).join(' · ')}`);
   forgetSession(id);
   await db.removeWorld(id);
-  const stats = { patches: keel.sent.length, cards: answered, refused: keel.hostRefusals, plans: plansRun };
-  return { violations: ret, log, cards, pin: `${keel.els.get('P1')!.element_type} ${keel.els.get('P1')!.element_id}`, stats };
+  const stats = { patches: keel.sent.length, cards: answered, refused: keel.hostRefusals, plans: plansRun, deletes: keel.deletes };
+  return { violations: ret, log, cards, pin: keel.els.has('P1') ? `${keel.els.get('P1')!.element_type} ${keel.els.get('P1')!.element_id}` : 'deleted', stats };
 }
 
 /** Delta debugging: the smallest sequence (hidden set first, then steps) that still breaks `rule`. */
@@ -861,6 +883,11 @@ export const CASES: Record<string, Omit<Seq, 'seed'> & { seed?: number }> = {
       { k: 'resolve', el: 'E1', how: 'theirs' }, { k: 'pinOff' }, { k: 'resolve', el: 'E1', how: 'mine' },
       { k: 'save', el: 'E1', f: 'description' }, { k: 'pinOn' },
     ],
+  },
+  // A Pin deleted while an edit of it waits: the edit is let go, the delete lands.
+  'delete-behind-a-waiting-edit': {
+    hidden: [],
+    steps: [{ k: 'pinOff' }, { k: 'edit', el: 'P1', f: 'element_type', set: 'character' }, { k: 'remove', el: 'P1' }, { k: 'pinOn' }, { k: 'open', el: 'P1', f: 'element_id' }],
   },
   // Past SEAL_HOLDS: nine abilities left out, the seal names eight; a promotion before the save (so
   // none is hidden from the writer any more): the eight named are kept, the ninth is written as before.

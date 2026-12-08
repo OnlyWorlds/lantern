@@ -63,6 +63,8 @@ export interface Landing {
 
 export class SealKeel {
   els = new Map<string, El>();
+  /** Deleted elements, as the feed serves them (keel's tombstones). */
+  tombs = new Map<string, { type: string; change_seq: number }>();
   seq = 0;
   epoch = 1;
   pin = '1234';
@@ -93,6 +95,8 @@ export class SealKeel {
   violations: Violation[] = [];
   /** Writes the web host refused (the random run's floor counts them). */
   hostRefusals = 0;
+  /** Elements the phone's deletes removed. */
+  deletes = 0;
   /** The PATCH bodies the phone sent, as they reached keel. */
   sent: { id: string; body: Record<string, unknown> }[] = [];
 
@@ -473,10 +477,12 @@ export class SealKeel {
         return this.err(409, 'resync_required');
       }
       const since = Number((sinceRaw ?? '0').split(':')[0]);
-      const changes = this.visibleEls()
-        .filter((e) => e.change_seq > since)
-        .map((e) => ({ op: 'upsert', id: e.id, type: e.type, element: this.served(e), change_seq: e.change_seq }))
-        .sort((a, b) => a.change_seq - b.change_seq);
+      const changes = [
+        ...this.visibleEls()
+          .filter((e) => e.change_seq > since)
+          .map((e) => ({ op: 'upsert', id: e.id, type: e.type, element: this.served(e), change_seq: e.change_seq })),
+        ...[...this.tombs].filter(([, t]) => t.change_seq > since).map(([id, t]) => ({ op: 'delete', id, type: t.type, change_seq: t.change_seq })),
+      ].sort((a, b) => a.change_seq - b.change_seq);
       return this.json(200, { cursor: changes.length || !sinceRaw ? cur(this.seq) : sinceRaw, changes, has_more: false, head: this.seq, epoch: this.epoch });
     }
     const m = path.match(/^\/([a-z]+)\/?([^/]*)\/?$/);
@@ -522,6 +528,37 @@ export class SealKeel {
       for (const f of Object.keys(fields)) this.land(id, f, now[f], 'phone', fields[f]);
       this.note(`  keel: PATCH ${id} ${JSON.stringify(fields)} seal=${seal ?? '-'} -> stored ${JSON.stringify(this.show(now))}`);
       return this.json(200, this.served(now));
+    }
+    if (method === 'DELETE') {
+      // keel's delete (elements/api.py delete_element, service.delete): 204 whether or not the element
+      // is there, an id hidden from the writer read as a missing one; If-Match as on a PATCH; a tombstone
+      // in the feed, and the id scrubbed from every element that links to it, each with a stamp of its
+      // own. keel lets a member below co-builder delete only what it made (not_author): not modelled,
+      // as on a PATCH.
+      const el = this.els.get(id);
+      if (!el || !this.sees(id)) return new Response(null, { status: 204 });
+      const ifMatch = headers.get('If-Match');
+      if (ifMatch !== null && Number(ifMatch.replace(/"/g, '')) !== el.change_seq) return this.err(412, 'precondition_failed', { current: this.served(el) });
+      this.els.delete(id);
+      this.deletes++;
+      this.tombs.set(id, { type: el.type, change_seq: ++this.seq });
+      for (const other of this.els.values()) {
+        const next: El = { ...other };
+        let changed = false;
+        for (const f of this.linkFields(other.type)) {
+          const v = other[f];
+          if (Array.isArray(v) && v.includes(id)) (next[f] = v.filter((x) => x !== id)), (changed = true);
+          else if (v === id) {
+            next[f] = null;
+            const pair = PAIR[other.type];
+            if (pair && f === pair[1]) next[pair[0]] = '';
+            changed = true;
+          }
+        }
+        if (changed) this.els.set(other.id, { ...next, change_seq: ++this.seq });
+      }
+      this.note(`  keel: DELETE ${id}`);
+      return new Response(null, { status: 204 });
     }
     if (method === 'POST') {
       if (this.els.has(body.id)) return this.err(409, 'id_conflict');
