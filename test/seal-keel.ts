@@ -144,14 +144,11 @@ export class SealKeel {
 
   /** intent n's draw: (field) -> the ids its copies left out, for P's class. */
   drawOf = new Map<string, Set<string>>();
-  /** intent n's draw: (field) -> the ids it showed (P reads "never drew" at the edit's own draw). */
-  drawnAt = new Map<string, Set<string>>();
   /** intent n's draw: (field) -> the seals of the copies the phone held then (P-cap reads it). */
   drawSeals = new Map<string, Set<unknown>>();
-  intendDraw(n: number, f: string, leftOut: Set<string>, shown?: unknown, seals?: unknown[]): void {
+  intendDraw(n: number, f: string, leftOut: Set<string>, seals?: unknown[]): void {
     this.drawOf.set(`${n}|${f}`, leftOut);
     if (seals) this.drawSeals.set(`${n}|${f}`, new Set(seals));
-    if (shown !== undefined) this.drawnAt.set(`${n}|${f}`, new Set((Array.isArray(shown) ? shown : [shown]).filter((v): v is string => typeof v === 'string' && !!v)));
   }
 
   /** (el.field) -> every value the phone showed for the field (a sheet's open, a plan's fixing, a conflict card), with keel's stamp then (O). */
@@ -254,6 +251,8 @@ export class SealKeel {
       let set = this.everLeftOut.get(k);
       if (!set) this.everLeftOut.set(k, (set = new Set()));
       set.add(x);
+      // A copy that leaves x out again: an earlier draw of x no longer counts as the phone's (P).
+      this.drawn.get(k)?.delete(x);
     }
     // Past SEAL_HOLDS the seal names a pick of its own: the same for the same copy, salted by the stamp.
     const salt = `${el.id}@${el.change_seq}|`;
@@ -336,11 +335,9 @@ export class SealKeel {
     const flag = (f: string, x: string, what: string) => {
       const k = SealKeel.key(id, f);
       const sf = f in sent ? f : PAIR[old.type]?.[0] && PAIR[old.type][0] in sent ? PAIR[old.type][0] : f;
-      // "Never drew" is read at the draw of the edit that made the sent value, when the value names one
-      // edit (an id seen once, then hidden, is not seen by a later draw); else at any draw of the field.
-      const exact = this.intents.get(SealKeel.key(id, sf))?.get(JSON.stringify(sent[sf] ?? null));
-      const drawnHere = exact !== undefined && exact >= 0 ? this.drawnAt.get(`${exact}|${f}`) : undefined;
-      if (drawnHere ? drawnHere.has(x) : this.drawn.get(k)?.has(x)) return;
+      // "Never drew": no draw of the field showed x since the last copy served to the phone that left it
+      // out (`served` clears it), so an id seen once, then hidden, is not seen by a later draw.
+      if (this.drawn.get(k)?.has(x)) return;
       if (this.ownerRemoved.has(`${k}|${x}`)) return;
       // The seal's class: x was left out of a copy the phone held when it drew the value sent (its
       // edit's own draw when the sent value names one edit; else any draw of the field).

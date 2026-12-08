@@ -191,16 +191,13 @@ interface Sheet {
   seal: string | null;
   /** The ids the phone's copies left out of the field as the sheet opened (P's class). */
   lo: Set<string>;
-  /** The link ids the sheet showed (a Pin's type sheet shows the pair's target). */
-  drew: unknown;
   /** The seals of the copies the phone held as the sheet opened. */
   seals: unknown[];
 }
 
-/** One draw's record for P: what the copies left out, what was shown, and the copies' seals. */
+/** One draw's record for P: what the copies left out, and the copies' seals. */
 interface Draw {
   lo: Set<string>;
-  drew: unknown;
   seals: unknown[];
 }
 
@@ -261,7 +258,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
       keel.intend(eid, f, v, n);
       const lf = f === 'element_type' ? 'element_id' : f;
       const d = drawCtx ?? planDraws.get(`${eid}.${lf}`);
-      if (d) keel.intendDraw(n, lf, d.lo, d.drew, d.seals);
+      if (d) keel.intendDraw(n, lf, d.lo, d.seals);
     }
     drawCtx = null;
     if (trace) log.push(`    edit#${n}(${eid}, ${JSON.stringify(values)}, seal=${seal ?? 'null'})`);
@@ -296,8 +293,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
     const el = s.get(eid) as Record<string, unknown> | undefined;
     if (!el) return null;
     const start = el[f];
-    const drew = LINKS.has(f) ? start : f === 'element_type' ? el.element_id : undefined;
-    const sh: Sheet = { id: eid, f, start, base: s.serverCopy(eid), seal: s.writeSeal(eid, f), lo: new Set(), drew, seals: copySeals(eid) };
+    const sh: Sheet = { id: eid, f, start, base: s.serverCopy(eid), seal: s.writeSeal(eid, f), lo: new Set(), seals: copySeals(eid) };
     if (LINKS.has(f)) keel.draw(eid, f, start);
     keel.showValue(eid, f, start);
     sh.lo = noteCopies(eid, f === 'element_type' ? 'element_id' : f);
@@ -334,7 +330,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
       value = text ?? `p${i}${st.bad ? ' BAD' : ''}`;
     }
     try {
-      drawCtx = { lo: sh.lo, drew: sh.drew, seals: sh.seals };
+      drawCtx = { lo: sh.lo, seals: sh.seals };
       await s.edit(sh.id, { [sh.f]: value }, sh.base, sh.seal);
     } catch (e) {
       if (trace) log.push(`    edit threw: ${(e as Error).message}`);
@@ -431,7 +427,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
           if (w.op !== 'edit') continue;
           for (const f of Object.keys(w.values)) {
             keel.showValue(w.id, f, s.get(w.id)?.[f]);
-            if (LINKS.has(f)) keel.draw(w.id, f, s.get(w.id)?.[f]), planDraws.set(`${w.id}.${f}`, { lo: noteCopies(w.id, f), drew: s.get(w.id)?.[f], seals: copySeals(w.id) });
+            if (LINKS.has(f)) keel.draw(w.id, f, s.get(w.id)?.[f]), planDraws.set(`${w.id}.${f}`, { lo: noteCopies(w.id, f), seals: copySeals(w.id) });
           }
         }
         plan = { plan: fixPlan(planned.writes), notes: [], step: 0 };
@@ -730,6 +726,12 @@ export const CASES: Record<string, Omit<Seq, 'seed'> & { seed?: number }> = {
   'drawn-then-hidden': {
     hidden: [],
     steps: [{ k: 'edit', el: 'E1', f: 'abilities', add: 'A1' }, { k: 'hide', t: 'A2' }, { k: 'poll' }, { k: 'pinOff' }, { k: 'edit', el: 'E1', f: 'abilities', add: 'A3' }, { k: 'unhide', t: 'A2' }, { k: 'poll' }, { k: 'pinOn' }],
+  },
+  // A link left out at the first read, seen after a promotion, changed and then cleared: the clear is
+  // this person's own (the draw after the promotion showed it).
+  'seen-after-promotion-then-cleared': {
+    hidden: ['L1'],
+    steps: [{ k: 'edit', el: 'E1', f: 'location', set: 'L1' }, { k: 'pinOff' }, { k: 'promote' }, { k: 'poll' }, { k: 'edit', el: 'E1', f: 'location', set: 'L2' }, { k: 'edit', el: 'E1', f: 'location', set: null }],
   },
   // A Pin's pair is one card row: the row writes both columns, keel moved only the target.
   'pair-both-written-target-moved-mine': {

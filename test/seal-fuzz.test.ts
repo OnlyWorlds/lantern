@@ -73,6 +73,7 @@ const EXPECTED: Record<string, string[]> = {
   // The owner's text, changed after the plan was fixed, comes back as a card, never written over.
   'split-plan-owner-text': [],
   'drawn-then-hidden': [],
+  'seen-after-promotion-then-cleared': [],
   'pair-both-written-target-moved-mine': [],
   'pair-both-written-target-moved-theirs': [],
   'pair-both-moved-mine': [],
@@ -146,7 +147,7 @@ describe("the fake keel's cap of 8", () => {
     keel.ownerPut({ ...keel.els.get('E')!, abilities: ids.filter((x) => x !== gone) });
     const drawn = keel.served(keel.els.get('E')!);
     keel.intend('E', 'abilities', [], 1);
-    keel.intendDraw(1, 'abilities', keel.noteLeftOut('E', 'abilities', [drawn.left_out_seal]), [], [drawn.left_out_seal]);
+    keel.intendDraw(1, 'abilities', keel.noteLeftOut('E', 'abilities', [drawn.left_out_seal]), [drawn.left_out_seal]);
     // A write carrying the older copy's seal (a wrong seal), nothing hidden from the writer any more.
     keel.role = 'co_builder';
     await keel.fetch('https://keel.test/api/v2/character/E', { method: 'PATCH', headers: { 'API-Pin': keel.pin }, body: JSON.stringify({ abilities: [], left_out_seal: oldSeal }) });
