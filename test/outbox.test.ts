@@ -941,6 +941,31 @@ describe('outbox', () => {
       expect(s.outbox.map((r) => [r.state, Object.keys(r.values)])).toEqual([['needs-you', ['description']]]);
     });
 
+    it("a sheet held open across this person's own landing saves with no card; another writer's change since is still one", async () => {
+      keel.put({ id: 'a', type: 'character', name: 'Ada', description: 'd0' });
+      const s = await freshWorld();
+      await s.pull();
+      setPin(s.rec, '1234');
+      const atOpen = s.serverCopy('a');
+      // Another sheet saves the same field and lands first.
+      await s.edit('a', { description: 'first' }, s.serverCopy('a'), s.writeSeal('a', 'description'));
+      await s.flush();
+      expect(keel.els.get('a')?.description).toBe('first');
+      await s.edit('a', { description: 'second' }, atOpen, s.writeSeal('a', 'description'));
+      await s.flush();
+      expect(keel.els.get('a')?.description).toBe('second');
+      expect(s.outbox.length).toBe(0);
+      // The same, with the owner rewriting the field after this person's landing: a card.
+      const again = s.serverCopy('a');
+      await s.edit('a', { description: 'third' }, s.serverCopy('a'), s.writeSeal('a', 'description'));
+      await s.flush();
+      keel.put({ ...keel.els.get('a')!, description: 'the owner wrote this' });
+      await s.edit('a', { description: 'fourth' }, again, s.writeSeal('a', 'description'));
+      await s.flush();
+      expect(keel.els.get('a')?.description).toBe('the owner wrote this');
+      expect(s.outbox.map((r) => r.state)).toEqual(['needs-you']);
+    });
+
     it('a field drawn against an older copy never joins a row on a newer one: the change in between stays a card', async () => {
       keel.put({ id: 'a', type: 'character', name: 'Ada', description: 'd0', age: 50 });
       const s = await freshWorld();

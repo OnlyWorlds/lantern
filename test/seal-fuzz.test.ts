@@ -76,6 +76,9 @@ const EXPECTED: Record<string, string[]> = {
   'sheet-over-own-conflict-owner-text': [],
   'seen-after-promotion-then-cleared': [],
   'save-while-plan-row-lands': [],
+  'pair-own-type-lands-under-open-target': [],
+  'pair-own-type-lands-then-target-saved': [],
+  'pair-own-type-lands-with-a-plan-let-go': [],
   'pair-both-written-target-moved-mine': [],
   'pair-both-written-target-moved-theirs': [],
   'pair-both-moved-mine': [],
@@ -102,7 +105,7 @@ const EXPECTED_CARDS: Record<string, string[]> = {
 
 /** Where the Pin's pair ends: the side the card showed, whole. */
 /** Cases where only this person's own writes moved anything: no conflict card at all. */
-const NO_CARD = new Set(['save-while-plan-row-lands']);
+const NO_CARD = new Set(['save-while-plan-row-lands', 'pair-own-type-lands-under-open-target', 'pair-own-type-lands-then-target-saved', 'pair-own-type-lands-with-a-plan-let-go']);
 
 const EXPECTED_PIN: Record<string, string> = {
   'pair-type-over-moved-target': 'character L2',
@@ -187,7 +190,7 @@ describe('the seal fuzzer: controls (each plant must be seen, or the instrument 
   });
 
   it("P-card: Keep mine under the 412 copy's seal drops an id the row's own copy left out, shown on the card", async () => {
-    for (const name of ['keep-mine-on-row-before-unhide', 'sheet-open-while-row-settles']) expect(await planted(name, 'keepk'), name).toContain('P-card');
+    for (const name of ['keep-mine-on-row-before-unhide', 'guarded-row-next-edit']) expect(await planted(name, 'keepk'), name).toContain('P-card');
   });
 });
 

@@ -769,6 +769,23 @@ export const CASES: Record<string, Omit<Seq, 'seed'> & { seed?: number }> = {
     steps: [{ k: 'open', el: 'E1', f: 'description' }, { k: 'open', el: 'E2', f: 'description' }, { k: 'fix', rows: [{ el: 'E2', f: 'abilities', add: 'A2' }, { el: 'E2', f: 'description' }] }],
     seed: 448,
   },
+  // A Pin's target sheet held open while this person's own type edit lands, then saved: the type is
+  // their own write, never a move of the pair (three shapes from the long run).
+  'pair-own-type-lands-under-open-target': {
+    seed: 221,
+    hidden: [],
+    steps: [{ k: 'open', el: 'P1', f: 'element_id' }, { k: 'edit', el: 'P1', f: 'element_type', set: 'ability' }],
+  },
+  'pair-own-type-lands-then-target-saved': {
+    seed: 593,
+    hidden: [],
+    steps: [{ k: 'open', el: 'P1', f: 'element_id' }, { k: 'edit', el: 'P1', f: 'element_type', set: 'ability' }, { k: 'save', el: 'P1', f: 'element_id', set: 'L1' }],
+  },
+  'pair-own-type-lands-with-a-plan-let-go': {
+    seed: 595,
+    hidden: [],
+    steps: [{ k: 'open', el: 'P1', f: 'element_id' }, { k: 'fix', rows: [{ el: 'E1', f: 'abilities', add: 'A4' }, { el: 'E2', f: 'traits', add: 'T1' }] }, { k: 'edit', el: 'P1', f: 'element_type', set: 'character' }],
+  },
   // A Pin's pair is one card row: the row writes both columns, keel moved only the target.
   'pair-both-written-target-moved-mine': {
     hidden: [],

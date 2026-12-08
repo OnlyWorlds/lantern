@@ -85,6 +85,9 @@ function sameValue(a: unknown, b: unknown): boolean {
 /** A generic pair's columns (keel's generic_pairs): a seal names the id, a write of the type alone keeps the pair. */
 const PAIR_PARTNER: Record<string, string> = { element_type: 'element_id', element_id: 'element_type' };
 
+/** How many of this person's own landings a session keeps per element, for rows made later on older copies. */
+const OWN_LANDED_KEPT = 20;
+
 /** A row's place in the outbox: one still being written has no key yet and is the newest. */
 const seqOf = (r: OutboxRow): number => r.seq ?? Number.MAX_SAFE_INTEGER;
 
@@ -188,6 +191,12 @@ export class WorldSession {
     // person's own earlier write never reads as someone else's).
     const written = new Set([...Object.keys(row.values), ...(row.photo ? ['image_url'] : [])]);
     for (const f of [...written]) if (PAIR_PARTNER[f]) written.add(PAIR_PARTNER[f]);
+    // Kept for a row made later from a copy drawn before this landing (a sheet held open across it, a
+    // sort plan fixed before it): `edit()` lays these fields over that base too.
+    const landed: Record<string, unknown> = {};
+    for (const f of written) landed[f] = (el as Record<string, unknown>)[f];
+    const log = [...(this.ownLanded.get(row.id) ?? []), { seq: Number(el.change_seq ?? 0), values: landed }];
+    this.ownLanded.set(row.id, log.slice(-OWN_LANDED_KEPT));
     for (const r of this.outbox) {
       if (r.id !== row.id || !r.base || r.lateBase || seqOf(r) < seqOf(row)) continue;
       const laid: Record<string, unknown> = { ...r.base };
@@ -203,6 +212,8 @@ export class WorldSession {
   private writing = new Set<OutboxRow>();
   /** Rows changed in memory while being written: written again once the store has given the key. */
   private rewrite = new Set<OutboxRow>();
+  /** This person's own writes as they landed, per element, newest last (keel's stamp, the fields written). */
+  private ownLanded = new Map<string, { seq: number; values: Record<string, unknown> }[]>();
   /** Ids whose send settled while a fresh read was walking; the swap keeps their answers. */
   private settledDuringWalk: Set<string> | null = null;
   outbox: OutboxRow[] = [];
@@ -1214,6 +1225,18 @@ export class WorldSession {
             // rule judge it.
             laid.change_seq = Math.min(Number(laid.change_seq ?? 0), Number(h.base.change_seq ?? 0));
           }
+          base = laid as OwElement;
+        }
+        // This person's own writes that landed after the copy the edit was drawn against are theirs, never
+        // a change made elsewhere: their fields (a pair's both columns) are laid over the base as a landing
+        // lays them over the rows behind it, the stamp kept. A field the view drew from a row ahead keeps
+        // that row's base.
+        const drawnAt = Number(baseAtOpen?.change_seq ?? 0);
+        const own = base ? (this.ownLanded.get(id) ?? []).filter((e) => e.seq > drawnAt) : [];
+        if (base && own.length) {
+          const laid: Record<string, unknown> = { ...base };
+          const fromAhead = new Set(editFields.filter((f) => holder(f)).flatMap((f) => [f, PAIR_PARTNER[f]].filter(Boolean)));
+          for (const e of own) for (const [f, v] of Object.entries(e.values)) if (!fromAhead.has(f)) laid[f] = v;
           base = laid as OwElement;
         }
         made = {
