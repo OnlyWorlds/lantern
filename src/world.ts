@@ -89,7 +89,7 @@ const PAIR_PARTNER: Record<string, string> = { element_type: 'element_id', eleme
 const OWN_LANDED_KEPT = 20;
 
 /** A row's place in the outbox: one still being written has no key yet and is the newest. */
-const seqOf = (r: OutboxRow): number => r.seq ?? Number.MAX_SAFE_INTEGER;
+export const seqOf = (r: OutboxRow): number => r.seq ?? Number.MAX_SAFE_INTEGER;
 
 /**
  * The stamp of the copy a row's base was drawn from: what a field joining the row is judged by. A field

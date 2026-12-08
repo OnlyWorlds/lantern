@@ -5,7 +5,7 @@ import { h, plural } from '../dom';
 import { fieldInfo, fieldLabel, isEmptyValue } from '../schema';
 import { elName, tabbar, toast, topbar } from '../ui';
 import { markWords } from '../hidden';
-import { movedFields, type WorldSession } from '../world';
+import { movedFields, seqOf, type WorldSession } from '../world';
 import type { OutboxRow } from '../db';
 import { askPin, pinSheet, type View } from './world';
 import { afterPress } from '../press';
@@ -111,10 +111,21 @@ function refusedCard(s: WorldSession, row: OutboxRow): HTMLElement {
   );
 }
 
+/**
+ * The outbox in the order it sends (a row still being written to the store has no key yet and is the
+ * newest), and whether a change OnlyWorlds refused for the same element is ahead of a row: such a row
+ * goes only once that one is tried again or let go, never "by itself" over it.
+ */
+export function listed(outbox: OutboxRow[]): { rows: OutboxRow[]; refusedAhead: (r: OutboxRow) => boolean } {
+  const rows = [...outbox].sort((a, b) => seqOf(a) - seqOf(b));
+  const refused = rows.filter((r) => r.state === 'refused');
+  return { rows, refusedAhead: (r) => refused.some((q) => q.id === r.id && seqOf(q) < seqOf(r)) };
+}
+
 export function outboxView(s: WorldSession): View {
   const main = h('main', { class: 'screen has-tabbar', 'data-screen': 'outbox' });
   const refresh = () => {
-    const rows = [...s.outbox].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+    const { rows, refusedAhead } = listed(s.outbox);
     const needs = rows.filter((r) => r.state === 'needs-you');
     const gone = rows.filter((r) => r.state === 'gone');
     const refused = rows.filter((r) => r.state === 'refused');
@@ -124,9 +135,6 @@ export function outboxView(s: WorldSession): View {
     const wait = s.waitRuns();
     const pinBtn = askPin(s) && !wait ? h('button', { class: 'btn btn-standard', type: 'button' }, 'Enter your PIN') : null;
     pinBtn?.addEventListener('click', () => pinSheet(s));
-    // A change waiting behind one OnlyWorlds refused for the same element goes only once that one is
-    // tried again or let go: never "by themselves" over it.
-    const refusedAhead = (r: OutboxRow) => refused.some((q) => q.id === r.id && (q.seq ?? 0) < (r.seq ?? 0));
     const held = waiting.filter(refusedAhead);
     // Changes send by themselves the moment there is signal and a PIN; Send now is for the doubt
     // (Titus's walk: "can we force send?").
