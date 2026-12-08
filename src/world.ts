@@ -1375,24 +1375,18 @@ export class WorldSession {
     if (this.outbox.some((r) => r.id === id && r.op === 'delete' && r.state !== 'refused')) return true;
     const rows = this.outbox.filter((r) => r.id === id);
     const create = rows.find((r) => r.op === 'create');
+    // A row edit() is still writing to the store has no key yet: it stays, and the delete follows it
+    // (its key is the older), so a create with one is never let go unsent either.
+    const writing = rows.some((r) => this.writing.has(r));
     // Rows not in flight are moot once it is deleted: let them go. One sending stays, and the delete follows it.
     // Never on keel: a create never tried. (A create keel refused is not on the screen, so it has no
     // Delete; Waiting to send lets it go.)
-    const settledFirst = !!create && create.tried === false && create.state === 'waiting';
-    for (const r of rows) {
-      if (r.state === 'sending') continue;
-      // A create that may have reached keel is sent, then deleted. One the web host refused is let go and
-      // the delete sent: keel answers 404 if it never made it, and deletes it if an earlier send did.
-      if (r === create && !settledFirst && !r.keepsText) continue;
-      await db.settleOutboxRow(this.id, r.seq!, null);
-      this.outbox = this.outbox.filter((x) => x !== r);
-    }
-    if (settledFirst && !this.outbox.some((r) => r.id === id)) {
-      // Never left the phone: gone with nothing sent.
-      this.rebuild();
-      this.emit();
-      return true;
-    }
+    const settledFirst = !!create && create.tried === false && create.state === 'waiting' && !writing;
+    // A create that may have reached keel is sent, then deleted. One the web host refused is let go and
+    // the delete sent: keel answers 404 if it never made it, and deletes it if an earlier send did.
+    const drop = rows.filter((r) => r.state !== 'sending' && !this.writing.has(r) && !(r === create && !settledFirst && !r.keepsText));
+    // Never left the phone: gone with nothing sent.
+    const nothingSent = settledFirst && drop.length === rows.length;
     const row: OutboxRow = {
       op: 'delete',
       type: el.type,
@@ -1403,11 +1397,21 @@ export class WorldSession {
       state: 'waiting',
       createdAt: new Date().toISOString(),
     };
-    row.seq = await db.putOutboxRow(this.id, row);
-    this.outbox.push(row);
+    // The rows let go leave memory before the store write (none is sent or joined meanwhile) and the
+    // store in the same transaction that puts the delete: let go only once the delete is queued, and
+    // back in memory if the store refuses.
+    this.outbox = this.outbox.filter((r) => !drop.includes(r));
+    try {
+      const seqs = await db.putOutboxRowsFolding(this.id, nothingSent ? [] : [row], drop.map((r) => r.seq!));
+      if (!nothingSent) row.seq = seqs[0];
+    } catch (e) {
+      this.outbox.push(...drop);
+      throw e;
+    }
+    if (!nothingSent) this.outbox.push(row);
     this.rebuild();
     this.emit();
-    void this.flush();
+    if (!nothingSent) void this.flush();
     return true;
   }
 

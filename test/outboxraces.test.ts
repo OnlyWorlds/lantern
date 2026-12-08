@@ -1,0 +1,126 @@
+// The outbox's memory and store when a Delete or a landing meets a store write still under way: a
+// write held open at the store (the db module wrapped), against the seal fuzzer's fake keel.
+import 'fake-indexeddb/auto';
+import { describe, expect, it, vi } from 'vitest';
+
+type Gate = { when: (a: unknown[]) => boolean; after?: boolean; fail?: boolean; entered: () => void; wait: Promise<void> };
+/** One held write at a time: the next outbox write the gate's test matches waits for its release. */
+let held: Gate | null = null;
+
+vi.mock('../src/db', async (orig) => {
+  const real = (await orig()) as Record<string, (...a: unknown[]) => Promise<unknown>>;
+  const wrap = (name: string) =>
+    async (...a: unknown[]) => {
+      const g = held;
+      if (g && g.when([name, ...a])) {
+        held = null;
+        if (g.after) {
+          // The write commits, and its answer (a new row's key) is held.
+          const r = await real[name](...a);
+          g.entered();
+          await g.wait;
+          return r;
+        }
+        g.entered();
+        await g.wait;
+        if (g.fail) throw new Error('the store refused the write');
+      }
+      return real[name](...a);
+    };
+  const out: Record<string, unknown> = { ...real };
+  for (const name of Object.keys(real)) if (/Outbox/.test(name) && typeof real[name] === 'function') out[name] = wrap(name);
+  return out;
+});
+
+const store = new Map<string, string>();
+Object.assign(globalThis, {
+  window: globalThis,
+  localStorage: {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, v),
+    removeItem: (k: string) => void store.delete(k),
+  },
+});
+
+const { SealKeel } = await import('./seal-keel');
+const { openWorld, forgetSession } = await import('../src/world');
+const { setPin } = await import('../src/pin');
+const db = await import('../src/db');
+type Row = import('../src/db').OutboxRow;
+
+/** Holds the next outbox write whose call (its function's name first) `when` matches. */
+function hold(when: (a: unknown[]) => boolean, opts: { after?: boolean; fail?: boolean } = {}) {
+  let entered!: () => void;
+  let release!: () => void;
+  const inside = new Promise<void>((r) => (entered = r));
+  const wait = new Promise<void>((r) => (release = r));
+  held = { when, entered, wait, ...opts };
+  return { inside, release };
+}
+
+let n = 0;
+async function world() {
+  const keel = new SealKeel();
+  globalThis.fetch = keel.fetch as typeof fetch;
+  for (const [id, type] of Object.entries({ A1: 'ability', A2: 'ability', T1: 'trait', T2: 'trait' })) keel.ownerPut({ id, type, name: id });
+  keel.ownerPut({ id: 'E1', type: 'character', name: 'E1', description: 'd0', abilities: ['A1'], traits: ['T1'] });
+  const id = `races-${++n}`;
+  await db.putWorldRecord({ id, name: 'Fake world', kind: 'online', apiKey: 'ow_w_' + 'a'.repeat(40), keyKind: 'write', addedAt: '' } as never);
+  forgetSession(id);
+  const s = await openWorld(id);
+  setPin(s.rec, keel.pin);
+  await s.pull();
+  return { s, id, keel };
+}
+
+/** Rows as [op, the fields they write], in the outbox's order. */
+const shape = (rows: Row[]) => [...rows].sort((a, b) => (a.seq ?? Infinity) - (b.seq ?? Infinity)).map((r) => [r.op, Object.keys(r.values).join('+')]);
+
+describe('Delete while an edit of the element is being written to the store', () => {
+  it('queues the delete behind that edit, drops the earlier waiting edits with it, and nothing throws', async () => {
+    const { s, id, keel } = await world();
+    keel.offline = true;
+    await s.edit('E1', { traits: ['T1', 'T2'] }, s.serverCopy('E1'), s.writeSeal('E1', 'traits'));
+    // A description edit drawn under another seal is a row of its own; its store write has committed,
+    // and its key has not come back yet.
+    const g = hold(() => true, { after: true });
+    const p = s.edit('E1', { description: 'mine' }, s.serverCopy('E1'), 'another-copy');
+    await g.inside;
+    await expect(s.remove('E1')).resolves.toBe(true);
+    g.release();
+    await p;
+    expect(shape(s.outbox)).toEqual([['patch', 'description'], ['delete', '']]);
+    expect(shape(await db.outboxRows(id))).toEqual([['patch', 'description'], ['delete', '']]);
+    // A reload finds the same: nothing the delete let go comes back.
+    forgetSession(id);
+    const again = await openWorld(id);
+    expect(shape(again.outbox)).toEqual([['patch', 'description'], ['delete', '']]);
+  });
+
+  it('never lets an unsent create go while an edit of it is being written: create, edit and delete all go', async () => {
+    const { s } = await world();
+    // No PIN: nothing is tried, so the create has never reached keel.
+    setPin(s.rec, undefined);
+    const made = await s.create('character', { name: 'New' });
+    const g = hold(() => true, { after: true });
+    const p = s.edit(made, { description: 'mine' }, undefined, 'another-copy');
+    await g.inside;
+    await expect(s.remove(made)).resolves.toBe(true);
+    g.release();
+    await p;
+    expect(shape(s.outbox)).toEqual([['create', 'name'], ['patch', 'description'], ['delete', '']]);
+  });
+
+  it('lets the waiting edits go only once the delete is in the store', async () => {
+    const { s, id, keel } = await world();
+    keel.offline = true;
+    await s.edit('E1', { traits: ['T1', 'T2'] }, s.serverCopy('E1'), s.writeSeal('E1', 'traits'));
+    const g = hold(() => true, { fail: true });
+    const p = s.remove('E1');
+    await g.inside;
+    g.release();
+    await expect(p).rejects.toThrow('the store refused the write');
+    expect(shape(s.outbox)).toEqual([['patch', 'traits']]);
+    expect(shape(await db.outboxRows(id))).toEqual([['patch', 'traits']]);
+  });
+});
