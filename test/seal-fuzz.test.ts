@@ -169,6 +169,28 @@ describe("the fake keel's cap of 8", () => {
   });
 });
 
+describe('S, a needless card', () => {
+  /** A value saved by edit 1 (drawn at tick 1) and again by edit 2 (drawn at tick 5), then landings. */
+  const keelWith = (landings: { by: 'phone' | 'owner'; tick: number }[]) => {
+    const keel = new SealKeel();
+    keel.intend('E1', 'description', 'v', 1);
+    keel.intendAt(1, 'description', 1);
+    keel.intend('E1', 'description', 'v', 2);
+    keel.intendAt(2, 'description', 5);
+    keel.landings.set('E1.description', landings.map((l) => ({ ...l, intent: null, value: '"x"', at: 0 })));
+    return keel;
+  };
+
+  it('judges a value two edits saved by the newest of them', () => {
+    // Only this person's own write landed since the newest draw: a needless card.
+    expect(keelWith([{ by: 'phone', tick: 7 }]).needlessCard('E1', { description: 'v' }, ['description'], 'character')).toBe(true);
+    // Another writer's write since the newest draw: a card that asks about it.
+    expect(keelWith([{ by: 'phone', tick: 6 }, { by: 'owner', tick: 7 }]).needlessCard('E1', { description: 'v' }, ['description'], 'character')).toBe(false);
+    // Another writer's write before the newest draw (after the oldest): that draw showed it.
+    expect(keelWith([{ by: 'owner', tick: 3 }, { by: 'phone', tick: 7 }]).needlessCard('E1', { description: 'v' }, ['description'], 'character')).toBe(true);
+  });
+});
+
 describe('the seal fuzzer: controls (each plant must be seen, or the instrument is blind)', () => {
   it('P: a build that sends no seal drops ids the phone never drew', async () => {
     for (const name of ['second-edit-after-unhide', 'held-redraw-chips', 'sheet-open-while-row-settles', 'row-before-promotion', 'pin-type-after-widen']) {

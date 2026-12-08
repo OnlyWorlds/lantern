@@ -87,6 +87,8 @@ export class SealKeel {
   /** (el.field) -> value key -> intent (or -1 when the same value was saved twice: ambiguous). */
   intents = new Map<string, Map<string, number>>();
   firstIntent = new Map<string, number>();
+  /** (el.field|value key) -> the newest edit that saved the value (S). */
+  lastIntent = new Map<string, number>();
   landings = new Map<string, Landing[]>();
   violations: Violation[] = [];
   /** Writes the web host refused (the random run's floor counts them). */
@@ -173,8 +175,10 @@ export class SealKeel {
     for (const f of moved) {
       const k = SealKeel.key(id, f);
       const vk = JSON.stringify(values[f] ?? null);
-      // Only a value that names one edit has one draw to judge from; a value saved twice is not judged.
-      const n = this.intents.get(k)?.get(vk);
+      // A value saved by two edits is judged by the newest of them: its draw is the latest the row's
+      // value can have come from, so an own write landed before it is never read as one since.
+      const one = this.intents.get(k)?.get(vk);
+      const n = one === -1 ? this.lastIntent.get(`${k}|${vk}`) : one;
       const drawn = n !== undefined && n >= 0 ? this.drawTick.get(`${n}|${f}`) : undefined;
       if (drawn === undefined) return false;
       const cols = PAIR[type]?.includes(f) ? PAIR[type] : [f];
@@ -215,6 +219,7 @@ export class SealKeel {
     m.set(vk, m.has(vk) && m.get(vk) !== n ? -1 : n);
     // P's class reads the first edit that sent this value (the oldest copy it can have come from).
     if (!this.firstIntent.has(`${k}|${vk}`)) this.firstIntent.set(`${k}|${vk}`, n);
+    this.lastIntent.set(`${k}|${vk}`, n);
   }
 
   // ---- the store ----
