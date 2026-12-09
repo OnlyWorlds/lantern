@@ -97,6 +97,10 @@ export class SealKeel {
   hostRefusals = 0;
   /** Elements the phone's deletes removed. */
   deletes = 0;
+  /** Elements the phone's own creates made (a member below co-builder may delete those). */
+  madeByPhone = new Set<string>();
+  /** Elements whose delete keel refused (D reads them). */
+  refusedDeletes = new Set<string>();
   /** The PATCH bodies the phone sent, as they reached keel. */
   sent: { id: string; body: Record<string, unknown> }[] = [];
 
@@ -533,10 +537,16 @@ export class SealKeel {
       // keel's delete (elements/api.py delete_element, service.delete): 204 whether or not the element
       // is there, an id hidden from the writer read as a missing one; If-Match as on a PATCH; a tombstone
       // in the feed, and the id scrubbed from every element that links to it, each with a stamp of its
-      // own. keel lets a member below co-builder delete only what it made (not_author): not modelled,
-      // as on a PATCH.
+      // own. keel's write rule with deleting=True (service._check_author): a member below co-builder
+      // deletes only what it made, a Character it plays included (403 not_author, after the hidden
+      // check and before If-Match). The same rule on a PATCH is not modelled.
       const el = this.els.get(id);
       if (!el || !this.sees(id)) return new Response(null, { status: 204 });
+      if (this.role !== 'co_builder' && !this.madeByPhone.has(id)) {
+        this.refusedDeletes.add(id);
+        this.note(`  keel: DELETE ${id} 403 not_author`);
+        return this.json(403, { error: { code: 'not_author', type: 'permission_denied', message: 'You can change only the elements you created in this world.', param: null } });
+      }
       const ifMatch = headers.get('If-Match');
       if (ifMatch !== null && Number(ifMatch.replace(/"/g, '')) !== el.change_seq) return this.err(412, 'precondition_failed', { current: this.served(el) });
       this.els.delete(id);
@@ -569,6 +579,7 @@ export class SealKeel {
       const el = { ...body, type, change_seq: ++this.seq } as El;
       delete el.left_out_seal;
       this.els.set(el.id, el);
+      this.madeByPhone.add(el.id);
       return this.json(201, this.served(el));
     }
     return this.err(405, 'method_not_allowed');

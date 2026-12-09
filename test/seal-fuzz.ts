@@ -923,10 +923,10 @@ export const CASES: Record<string, Omit<Seq, 'seed'> & { seed?: number }> = {
       { k: 'edit', el: 'E1', f: 'name' },
     ],
   },
-  // A Pin deleted while an edit of it waits: the edit is let go, the delete lands.
+  // A Pin deleted while an edit of it waits, by a co-builder: the edit is let go, the delete lands.
   'delete-behind-a-waiting-edit': {
     hidden: [],
-    steps: [{ k: 'pinOff' }, { k: 'edit', el: 'P1', f: 'element_type', set: 'character' }, { k: 'remove', el: 'P1' }, { k: 'pinOn' }, { k: 'open', el: 'P1', f: 'element_id' }],
+    steps: [{ k: 'promote' }, { k: 'poll' }, { k: 'pinOff' }, { k: 'edit', el: 'P1', f: 'element_type', set: 'character' }, { k: 'remove', el: 'P1' }, { k: 'pinOn' }, { k: 'open', el: 'P1', f: 'element_id' }],
   },
   // Past SEAL_HOLDS: nine abilities left out, the seal names eight; a promotion before the save (so
   // none is hidden from the writer any more): the eight named are kept, the ninth is written as before.

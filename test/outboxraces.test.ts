@@ -95,7 +95,8 @@ describe('Delete while an edit of the element is being written to the store', ()
     forgetSession(id);
     const again = await openWorld(id);
     expect(shape(again.outbox)).toEqual([['patch', 'description'], ['delete', '']]);
-    // With signal both go, in that order, and the element is gone at keel.
+    // With signal both go, in that order, and the element is gone at keel (a co-builder may delete it).
+    keel.role = 'co_builder';
     setPin(again.rec, keel.pin);
     keel.offline = false;
     await again.flush();
@@ -134,6 +135,8 @@ describe('Delete while an edit of the element is being written to the store', ()
 describe("Delete while a landing lays its fields over the rows behind it", () => {
   it('never writes back a row the delete let go', async () => {
     const { s, id, keel } = await world();
+    // A co-builder: keel takes the delete.
+    keel.role = 'co_builder';
     // The first PATCH is held at keel while two rows wait behind it.
     let releaseX!: () => void;
     const heldX = new Promise<void>((r) => (releaseX = r));
@@ -211,5 +214,153 @@ describe('An edit the store refuses', () => {
     await expect(p).rejects.toThrow('the store refused the write');
     expect(s.outbox).toEqual([]);
     expect(s.get('E1')?.description).toBe('d0');
+  });
+});
+
+describe('A delete keel refuses (a member deletes only what it made)', () => {
+  /** The PATCH bodies keel took for E1, in order. */
+  const sentTo = (keel: InstanceType<typeof SealKeel>) => keel.sent.filter((x) => x.id === 'E1').map((x) => Object.keys(x.body).filter((k) => k !== 'left_out_seal').join('+'));
+
+  it('puts back every edit it let go, in its place ahead of the delete, on the screen, each sent once', async () => {
+    const { s, id, keel } = await world();
+    keel.offline = true;
+    await s.edit('E1', { traits: ['T1', 'T2'] }, s.serverCopy('E1'), s.writeSeal('E1', 'traits'));
+    await s.edit('E1', { description: 'mine' }, s.serverCopy('E1'), 'another-copy');
+    await expect(s.remove('E1')).resolves.toBe(true);
+    expect(s.get('E1')).toBeUndefined();
+    expect(shape(s.outbox)).toEqual([['delete', '']]);
+    // keel answers 403 not_author: the element stays, and so do the edits.
+    const before = s.outbox.map((r) => r.seq);
+    keel.offline = false;
+    await s.flush();
+    await s.flush();
+    expect(keel.els.has('E1')).toBe(true);
+    expect(sentTo(keel)).toEqual(['traits', 'description']);
+    expect(keel.els.get('E1')!.description).toBe('mine');
+    expect(keel.els.get('E1')!.traits).toEqual(['T1', 'T2']);
+    const del = s.outbox.find((r) => r.op === 'delete')!;
+    expect(shape(s.outbox)).toEqual([['delete', '']]);
+    expect(del.state).toBe('refused');
+    expect(del.seq).toBe(before[0]);
+    expect(del.error).toBe('You can delete only what you made in this world. Your changes to it are kept and sent.');
+    expect(s.get('E1')?.description).toBe('mine');
+    // Let it go: the delete goes, the element and its changes stay.
+    await s.drop(del);
+    expect(s.outbox).toEqual([]);
+    expect(await db.outboxRows(id)).toEqual([]);
+    expect(sentTo(keel)).toEqual(['traits', 'description']);
+  });
+
+  it('keeps them across a reload while the delete waits, and puts them back in order when it is refused', async () => {
+    const { s, id, keel } = await world();
+    keel.offline = true;
+    await s.edit('E1', { traits: ['T1', 'T2'] }, s.serverCopy('E1'), s.writeSeal('E1', 'traits'));
+    await s.edit('E1', { description: 'mine' }, s.serverCopy('E1'), 'another-copy');
+    await s.remove('E1');
+    forgetSession(id);
+    const again = await openWorld(id);
+    expect(shape(again.outbox)).toEqual([['delete', '']]);
+    expect(again.get('E1')).toBeUndefined();
+    // No PIN: the refusal comes, nothing else is sent, and the edits are back ahead of the delete.
+    keel.offline = false;
+    setPin(again.rec, keel.pin);
+    let first = true;
+    globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      const r = await keel.fetch(input, init);
+      if ((init.method ?? 'GET').toUpperCase() === 'DELETE' && first) (first = false), setPin(again.rec, undefined);
+      return r;
+    }) as typeof fetch;
+    await again.flush();
+    expect(shape(again.outbox)).toEqual([['patch', 'traits'], ['patch', 'description'], ['delete', '']]);
+    expect(shape(await db.outboxRows(id))).toEqual([['patch', 'traits'], ['patch', 'description'], ['delete', '']]);
+    expect(again.get('E1')?.traits).toEqual(['T1', 'T2']);
+    // A reload while it stands refused finds the same.
+    forgetSession(id);
+    const third = await openWorld(id);
+    expect(shape(third.outbox)).toEqual([['patch', 'traits'], ['patch', 'description'], ['delete', '']]);
+    setPin(third.rec, keel.pin);
+    await third.flush();
+    expect(keel.els.get('E1')!.description).toBe('mine');
+  });
+
+  it('puts them back with what a landing laid over them meanwhile', async () => {
+    const { s, keel } = await world();
+    let releaseX!: () => void;
+    const heldX = new Promise<void>((r) => (releaseX = r));
+    let xIn!: () => void;
+    const xInside = new Promise<void>((r) => (xIn = r));
+    let holdNext = true;
+    globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      if ((init.method ?? 'GET').toUpperCase() === 'PATCH' && holdNext) {
+        holdNext = false;
+        xIn();
+        await heldX;
+      }
+      return keel.fetch(input, init);
+    }) as typeof fetch;
+    await s.edit('E1', { description: 'x' }, s.serverCopy('E1'), s.writeSeal('E1', 'description'));
+    await xInside;
+    // A later description of the person's own, on the same copy, its own row (another seal).
+    await s.edit('E1', { description: 'y' }, s.serverCopy('E1'), 'another-copy');
+    // Delete pressed while X is sending: X stays, the later row is let go; then X lands.
+    await s.remove('E1');
+    releaseX();
+    await s.flush();
+    await s.flush();
+    // The later row came back with X's "x" laid over its base: no card about this person's own text.
+    expect(s.outbox.filter((r) => r.state === 'needs-you')).toEqual([]);
+    expect(keel.els.get('E1')!.description).toBe('y');
+  });
+
+  it('a second Delete while the first is being written queues nothing more', async () => {
+    const { s, id, keel } = await world();
+    keel.offline = true;
+    const g = hold(() => true, { after: true });
+    const p = s.remove('E1');
+    await g.inside;
+    await expect(s.remove('E1')).resolves.toBe(false);
+    g.release();
+    await p;
+    expect(shape(await db.outboxRows(id))).toEqual([['delete', '']]);
+  });
+});
+
+describe('A refused delete whose put-back the store refused', () => {
+  it('still holds the edits, and puts them back at the next load or on Let it go', async () => {
+    const { s, id, keel } = await world();
+    keel.offline = true;
+    await s.edit('E1', { traits: ['T1', 'T2'] }, s.serverCopy('E1'), s.writeSeal('E1', 'traits'));
+    await s.remove('E1');
+    await s.flush();
+    keel.offline = false;
+    const g = hold((a) => a[0] === 'putOutboxRowsFolding' && Array.isArray(a[2]) && (a[2] as Row[]).some((r) => r.op === 'delete'), { fail: true });
+    const p = s.flush();
+    await g.inside;
+    g.release();
+    await expect(p).rejects.toThrow('the store refused the write');
+    expect(shape(s.outbox)).toEqual([['delete', '']]);
+    // A reload puts them back.
+    forgetSession(id);
+    const again = await openWorld(id);
+    expect(shape(again.outbox)).toEqual([['patch', 'traits'], ['delete', '']]);
+    expect(shape(await db.outboxRows(id))).toEqual([['patch', 'traits'], ['delete', '']]);
+  });
+
+  it('Let it go puts them back too', async () => {
+    const { s, id, keel } = await world();
+    keel.offline = true;
+    await s.edit('E1', { traits: ['T1', 'T2'] }, s.serverCopy('E1'), s.writeSeal('E1', 'traits'));
+    await s.remove('E1');
+    await s.flush();
+    keel.offline = false;
+    const g = hold((a) => a[0] === 'putOutboxRowsFolding' && Array.isArray(a[2]) && (a[2] as Row[]).some((r) => r.op === 'delete'), { fail: true });
+    const p = s.flush();
+    await g.inside;
+    g.release();
+    await expect(p).rejects.toThrow('the store refused the write');
+    setPin(s.rec, undefined);
+    await s.drop(s.outbox.find((r) => r.op === 'delete')!);
+    expect(shape(s.outbox)).toEqual([['patch', 'traits']]);
+    expect(shape(await db.outboxRows(id))).toEqual([['patch', 'traits']]);
   });
 });

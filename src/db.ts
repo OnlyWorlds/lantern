@@ -117,6 +117,11 @@ export interface OutboxRow {
    * Gone whenever the base is replaced whole by one copy.
    */
   drawnSeq?: number;
+  /**
+   * A delete: the element's edits it let go, kept whole (each with its key) until keel answers. A delete
+   * keel refuses puts them back where they stood; one that lands takes them with it.
+   */
+  letGo?: OutboxRow[];
   /** The edit follows an unsettled row for the same element: its base is taken when it is sent. */
   lateBase?: boolean;
   /**

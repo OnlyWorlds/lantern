@@ -43,6 +43,10 @@ export const API_BASE = 'https://www.onlyworlds.com/api/v2';
 export const LANTERN_CLIENT_NAME = 'lantern';
 /** keel's not_author, in Lantern's words. */
 export const NOT_AUTHOR_REFUSAL = 'You can change only what you made in this world';
+/** keel's not_author on a delete: a member below co-builder deletes only what it made (a Character it plays included). */
+export const NOT_AUTHOR_DELETE_REFUSAL = 'You can delete only what you made in this world.';
+/** Said after a refused delete's reason when the changes it had let go are back. */
+export const KEPT_AFTER_REFUSED_DELETE = 'Your changes to it are kept and sent.';
 
 /**
  * keel's own words for a refusal of one change. A route it points a program at (keeper_only's "propose
@@ -220,13 +224,23 @@ export class WorldSession {
     // Laid over in memory first, then the rows still in the outbox written in one transaction, each only
     // while the store holds it: a row a delete let go meanwhile is never written back.
     const behind = this.outbox.filter((r) => r.id === row.id && !!r.base && !r.lateBase && seqOf(r) > seqOf(row));
+    // The edits a waiting delete let go are laid over too: a delete keel refuses puts them back as they
+    // would have been.
+    const holders = this.outbox.filter((r) => r.id === row.id && r.op === 'delete' && !!r.letGo?.length);
+    for (const r of holders.flatMap((d) => d.letGo!)) {
+      if (!r.base || r.lateBase || seqOf(r) < seqOf(row)) continue;
+      const laid: Record<string, unknown> = { ...r.base };
+      for (const f of written) laid[f] = (el as Record<string, unknown>)[f];
+      r.base = laid as OwElement;
+    }
+    for (const d of holders) if (this.writing.has(d)) this.rewrite.add(d);
     for (const r of behind) {
       const laid: Record<string, unknown> = { ...r.base };
       for (const f of written) laid[f] = (el as Record<string, unknown>)[f];
       r.base = laid as OwElement;
       if (this.writing.has(r)) this.rewrite.add(r);
     }
-    const keyed = behind.filter((r) => !this.writing.has(r));
+    const keyed = [...behind, ...holders].filter((r) => !this.writing.has(r));
     if (keyed.length) await db.putOutboxRowsStill(this.id, keyed);
   }
   /** Deleted from this phone this session: their links stay hidden until keel's scrubbed copies arrive. */
@@ -280,6 +294,8 @@ export class WorldSession {
         await db.putOutboxRow(id, r);
       }
     }
+    // A delete keel refused whose edits were not yet put back (the app closed between the two writes).
+    for (const r of [...s.outbox]) if (r.op === 'delete' && r.state === 'refused') await s.putBack(r);
     s.rebuild();
     return s;
   }
@@ -1391,8 +1407,9 @@ export class WorldSession {
       this.emit();
       return true;
     }
-    // A delete already on its way. One keel refused is let go below, and this delete is the person's
-    // new act: sent once, refused again if keel says so.
+    // A delete already on its way (being written included: the element has left the screen). One keel
+    // refused is let go below, and this delete is the person's new act: sent once, refused again if keel
+    // says so.
     if (this.outbox.some((r) => r.id === id && r.op === 'delete' && r.state !== 'refused')) return true;
     const rows = this.outbox.filter((r) => r.id === id);
     const create = rows.find((r) => r.op === 'create');
@@ -1418,22 +1435,64 @@ export class WorldSession {
       state: 'waiting',
       createdAt: new Date().toISOString(),
     };
-    // The rows let go leave memory before the store write (none is sent or joined meanwhile) and the
-    // store in the same transaction that puts the delete: let go only once the delete is queued, and
-    // back in memory if the store refuses.
+    // The edits let go travel inside the delete row until keel answers: a delete keel refuses puts them
+    // back where they stood (`putBack`), one that lands takes them with it. A delete refused before and
+    // let go here hands on what it held.
+    if (!nothingSent) row.letGo = drop.flatMap((r) => (r.op === 'delete' ? r.letGo ?? [] : [r]));
+    // In memory before the store write: the rows leave the outbox (none is sent or joined meanwhile), and
+    // the delete is in it as a row being written (never sent before its key, a landing meanwhile lays
+    // over what it holds), the element off the screen at once. Back as they were if the store refuses.
     this.outbox = this.outbox.filter((r) => !drop.includes(r));
+    if (!nothingSent) {
+      this.outbox.push(row);
+      this.writing.add(row);
+    }
+    this.rebuild();
+    this.emit();
     try {
       const seqs = await db.putOutboxRowsFolding(this.id, nothingSent ? [] : [row], drop.map((r) => r.seq!));
       if (!nothingSent) row.seq = seqs[0];
     } catch (e) {
-      this.outbox.push(...drop);
+      this.outbox = [...this.outbox.filter((r) => r !== row), ...drop];
+      this.rewrite.delete(row);
+      this.rebuild();
+      this.emit();
       throw e;
+    } finally {
+      this.writing.delete(row);
     }
-    if (!nothingSent) this.outbox.push(row);
+    if (!nothingSent && this.rewrite.delete(row)) await db.putOutboxRow(this.id, row);
     this.rebuild();
     this.emit();
     if (!nothingSent) void this.flush();
     return true;
+  }
+
+  /**
+   * A delete keel refused (the element stays at keel): the edits it let go come back to the outbox, each
+   * under its own key so in its place ahead of the delete, with whatever a landing laid over them
+   * meanwhile, in one transaction with the delete row that held them.
+   */
+  async putBack(row: OutboxRow): Promise<void> {
+    const back = row.letGo ?? [];
+    if (!back.length) return;
+    const error = row.error;
+    delete row.letGo;
+    const added = back.filter((r) => !this.outbox.includes(r));
+    this.outbox.push(...added);
+    if (error) row.error = `${error} ${KEPT_AFTER_REFUSED_DELETE}`;
+    try {
+      await db.putOutboxRowsFolding(this.id, [...back, row], []);
+    } catch (e) {
+      // The store kept the delete holding them: held again here, put back at the next try or reload.
+      this.outbox = this.outbox.filter((r) => !added.includes(r));
+      row.letGo = back;
+      row.error = error;
+      throw e;
+    }
+    this.rebuild();
+    this.emit();
+    void this.flush();
   }
 
   /** A delete keel answered (or had already done): the element leaves this phone's copy. */
@@ -1495,6 +1554,8 @@ export class WorldSession {
         continue;
       }
       const stop = await this.send(c, row);
+      // A delete keel refused: the edits it let go come back (send() changed its state).
+      if (row.op === 'delete' && (row.state as OutboxRow['state']) === 'refused') await this.putBack(row);
       if (stop) break;
       if (this.outbox.includes(row)) blocked.add(row.id);
     }
@@ -1740,7 +1801,7 @@ export class WorldSession {
         // Any other code refuses this one change (keeper_only: the world's house is its keepers'; a code
         // this build does not know yet reads the same, the mildest reading). Said in keel's words, never
         // sent again by itself; every other element goes on.
-        await keep('refused', e.isNotAuthor ? NOT_AUTHOR_REFUSAL : oneChangeRefusalText(e));
+        await keep('refused', e.isNotAuthor ? (row.op === 'delete' ? NOT_AUTHOR_DELETE_REFUSAL : NOT_AUTHOR_REFUSAL) : oneChangeRefusalText(e));
         return false;
       }
       if (holdsSends(e)) {
@@ -1978,6 +2039,8 @@ export class WorldSession {
 
   /** Drop an edit (take theirs, or let a refused change go). */
   async drop(row: OutboxRow, theirs?: OwElement): Promise<void> {
+    // Let go of a refused delete: the element stays, and so do the edits it held.
+    if (row.op === 'delete') await this.putBack(row);
     const take = theirs && this.isNewer(theirs) ? { ...theirs, type: theirs.type || row.type } : null;
     // A create keel refused never made the element: the changes queued behind it have nothing to change,
     // so they go with it (left, they would wait for good).
