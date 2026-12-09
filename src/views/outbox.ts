@@ -3,7 +3,7 @@
 import type { OwElement } from '@onlyworlds/sdk';
 import { h, plural } from '../dom';
 import { fieldInfo, fieldLabel, isEmptyValue } from '../schema';
-import { elName, tabbar, toast, topbar } from '../ui';
+import { elName, errorText, tabbar, toast, topbar } from '../ui';
 import { markWords } from '../hidden';
 import { movedFields, seqOf, type WorldSession } from '../world';
 import type { OutboxRow } from '../db';
@@ -96,11 +96,13 @@ function goneCard(s: WorldSession, row: OutboxRow): HTMLElement {
   );
 }
 
-function refusedCard(s: WorldSession, row: OutboxRow): HTMLElement {
+export function refusedCard(s: WorldSession, row: OutboxRow): HTMLElement {
+  // A failure (the store refusing the write) is said as a save's is, never swallowed.
+  const said = (act: Promise<unknown>) => void act.catch((e) => toast(errorText(e)));
   const retry = h('button', { class: 'btn', type: 'button' }, 'Try again');
-  retry.addEventListener('click', () => void s.retryRefused(row));
+  retry.addEventListener('click', () => said(s.retryRefused(row)));
   const drop = h('button', { class: 'btn', type: 'button' }, 'Let it go');
-  drop.addEventListener('click', () => void s.drop(row));
+  drop.addEventListener('click', () => said(s.drop(row)));
   return h(
     'div',
     { class: 'conflict' },
