@@ -542,18 +542,22 @@ export class SealKeel {
       this.els.delete(id);
       this.deletes++;
       this.tombs.set(id, { type: el.type, change_seq: ++this.seq });
+      // As keel's _scrub_cross_type: a link field that links to the dead element's type, and a Pin's pair
+      // only where both its columns name the dead element (a pair whose type names another stays).
       for (const other of this.els.values()) {
         const next: El = { ...other };
         let changed = false;
-        for (const f of this.linkFields(other.type)) {
+        for (const [f, to] of Object.entries({ ...MULTI[other.type], ...SINGLE[other.type] })) {
+          if (to !== el.type) continue;
           const v = other[f];
           if (Array.isArray(v) && v.includes(id)) (next[f] = v.filter((x) => x !== id)), (changed = true);
-          else if (v === id) {
-            next[f] = null;
-            const pair = PAIR[other.type];
-            if (pair && f === pair[1]) next[pair[0]] = '';
-            changed = true;
-          }
+          else if (v === id) (next[f] = null), (changed = true);
+        }
+        const pair = PAIR[other.type];
+        if (pair && other[pair[1]] === id && other[pair[0]] === el.type) {
+          next[pair[0]] = '';
+          next[pair[1]] = null;
+          changed = true;
         }
         if (changed) this.els.set(other.id, { ...next, change_seq: ++this.seq });
       }

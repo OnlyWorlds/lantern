@@ -181,6 +181,23 @@ describe("the fake keel's cap of 8", () => {
   });
 });
 
+describe("the fake keel's delete", () => {
+  it("scrubs a Pin only where its pair names the dead element's type and id, as keel does", async () => {
+    const keel = new SealKeel();
+    keel.role = 'co_builder';
+    keel.ownerPut({ id: 'L3', type: 'location', name: 'L3' });
+    keel.ownerPut({ id: 'C1', type: 'character', name: 'C1', location: 'L3' });
+    const kept = keel.ownerPut({ id: 'PA', type: 'pin', name: 'PA', element_type: 'character', element_id: 'L3' });
+    keel.ownerPut({ id: 'PB', type: 'pin', name: 'PB', element_type: 'location', element_id: 'L3' });
+    const res = await keel.fetch('https://keel.test/api/v2/location/L3', { method: 'DELETE', headers: { 'API-Pin': keel.pin } });
+    expect(res.status).toBe(204);
+    expect(keel.els.get('C1')!.location).toBeNull();
+    // A broken pair (its type names another element type) is left as keel leaves it.
+    expect(keel.els.get('PA')).toEqual(kept);
+    expect([keel.els.get('PB')!.element_type, keel.els.get('PB')!.element_id]).toEqual(['', null]);
+  });
+});
+
 describe('S, a needless card', () => {
   /** A value saved by edit 1 (drawn at tick 1) and again by edit 2 (drawn at tick 5), then landings. */
   const keelWith = (landings: { by: 'phone' | 'owner'; tick: number }[]) => {
