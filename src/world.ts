@@ -1901,8 +1901,8 @@ export class WorldSession {
       await keep('waiting').catch(() => undefined);
       this.status = 'error';
       this.statusText = e.full
-        ? "This phone's storage is full, so sending stopped. Your changes wait on this phone: free some space, then send again."
-        : "This phone would not keep what came back just now, so sending stopped. Your changes wait on this phone; send again.";
+        ? "This phone's storage is full, so sending stopped. Your changes wait on this phone: free some space, then try again."
+        : "This phone would not keep a change just now, so sending stopped. Your changes wait on this phone; try again.";
       return true;
     }
     // No network (or a fetch that never answered): wait for the browser to say online.

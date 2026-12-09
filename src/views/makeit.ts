@@ -9,7 +9,7 @@ import { MAP_TYPES } from '../maps';
 import { valuesFromNote } from '../note';
 import { SORTED } from '../sortplan';
 import { TYPES, typeColor, typeLabel, typeName } from '../schema';
-import { errorText, go, sheet } from '../ui';
+import { errorText, go, sheet, toast } from '../ui';
 import type { WorldSession } from '../world';
 import { FIRST_KINDS } from './capture';
 
@@ -55,21 +55,27 @@ export function makeFromNoteSheet(s: WorldSession, note: OwElement): void {
       err,
       h('div', { class: 'row-gap' }, cancel, ok),
     );
-    // The element made here when filing the note then failed: a retry files the note, never a second one.
-    let made: string | null = null;
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       ok.disabled = true;
+      let id: string;
       try {
-        const id = (made ??= await s.create(kind, valuesFromNote(note)));
-        // Filed, not deleted, as a sort files it: the note keeps the words it came from.
-        if (s.get(note.id)) await s.edit(note.id, { supertype: SORTED }, s.serverCopy(note.id), s.writeSeal(note.id, 'supertype'));
-        close();
-        go(`#/w/${s.id}/e/${id}?fill`);
+        id = await s.create(kind, valuesFromNote(note));
       } catch (ex) {
         err.textContent = errorText(ex);
         ok.disabled = false;
+        return;
       }
+      // Filed, not deleted, as a sort files it: the note keeps the words it came from. The element is
+      // made whatever happens here, so the sheet goes to it, and a filing that fails is said there: the
+      // note stays in Unsorted, never a second element from a retry.
+      try {
+        if (s.get(note.id)) await s.edit(note.id, { supertype: SORTED }, s.serverCopy(note.id), s.writeSeal(note.id, 'supertype'));
+      } catch (ex) {
+        toast(`Made, but the note stays in Unsorted. ${errorText(ex)}`);
+      }
+      close();
+      go(`#/w/${s.id}/e/${id}?fill`);
     });
     return [h('h2', null, icon('unsorted', 18, 2), ' Make it an element'), form];
   }, 'Make it an element');

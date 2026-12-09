@@ -31,14 +31,18 @@ const realGet = IDBObjectStore.prototype.get;
  * Puts into the named store (any store without one) abort their transaction, as a browser does when the
  * write does not fit: after the transaction's puts are queued, never mid-loop.
  */
-function refuse(storeName?: string) {
+function refuse(storeName?: string, opts: { full?: boolean } = {}) {
   const seen = new WeakSet<IDBTransaction>();
   IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...a: Parameters<IDBObjectStore['put']>) {
     const r = realPut.apply(this, a);
     const t = this.transaction;
     if ((!storeName || this.name === storeName) && !seen.has(t)) {
       seen.add(t);
-      queueMicrotask(() => t.abort());
+      queueMicrotask(() => {
+        // A full phone: the abort carries the browser's quota error.
+        if (opts.full) Object.defineProperty(t, 'error', { get: quota, set: () => undefined, configurable: true });
+        t.abort();
+      });
     }
     return r;
   };
@@ -146,6 +150,16 @@ describe('An act that has committed before a write the store refuses', () => {
     expect((await db.getWorldRecord('sw-local'))?.count).toBe(2);
   });
 
+  it("the count's own failure that is not the store's refusal still fails the act", async () => {
+    await db.putWorldRecord({ id: 'sw-local3', name: 'L', kind: 'local', addedAt: '' } as never);
+    const s = await openWorld('sw-local3');
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...a: Parameters<IDBObjectStore['put']>) {
+      if (this.name === 'worlds') throw new Error('not a refusal');
+      return realPut.apply(this, a);
+    };
+    await expect(s.create('character', { name: 'X' })).rejects.toThrow('not a refusal');
+  });
+
   it("a phone-only world's delete: the element goes, and nothing is said", async () => {
     await db.putWorldRecord({ id: 'sw-local2', name: 'L', kind: 'local', addedAt: '' } as never);
     const s = await openWorld('sw-local2');
@@ -168,13 +182,42 @@ describe('An act that has committed before a write the store refuses', () => {
     await s.flush().catch(() => undefined);
     allow();
     expect(keel.els.get('E1')?.description).toBe('d8');
-    expect([s.status, s.statusText]).toEqual(['error', "This phone would not keep what came back just now, so sending stopped. Your changes wait on this phone; send again."]);
+    expect([s.status, s.statusText]).toEqual(['error', 'This phone would not keep a change just now, so sending stopped. Your changes wait on this phone; try again.']);
     expect(s.outbox.map((r) => r.state)).toEqual(['waiting']);
     // Sent again with room: it settles, and the description lands once.
     await s.flush();
     expect(s.outbox).toEqual([]);
     expect(s.get('E1')?.description).toBe('d8');
     expect(keel.els.get('E1')?.description).toBe('d8');
+  });
+});
+
+describe('A full phone, every store refusing', () => {
+  it('a settle: the line says the storage is full, the row waits, and it lands once with room', async () => {
+    const { s, keel } = await online();
+    await s.flush();
+    keel.offline = true;
+    await s.edit('E1', { description: 'd9' }, s.serverCopy('E1'), s.writeSeal('E1', 'description'));
+    await s.flush();
+    keel.offline = false;
+    refuse(undefined, { full: true });
+    await s.flush().catch(() => undefined);
+    allow();
+    expect([s.status, s.statusText]).toEqual(['error', "This phone's storage is full, so sending stopped. Your changes wait on this phone: free some space, then try again."]);
+    expect(s.outbox.map((r) => r.state)).toEqual(['waiting']);
+    await s.flush();
+    expect(s.outbox).toEqual([]);
+    expect(keel.els.get('E1')?.description).toBe('d9');
+  });
+
+  it('a pull: the line says the storage is full', async () => {
+    const { s, keel } = await online();
+    keel.ownerPut({ id: 'E3', type: 'character', name: 'E3' });
+    refuse(undefined, { full: true });
+    await s.pull().catch(() => undefined);
+    allow();
+    expect([s.status, s.statusText]).toEqual(['error', "This phone's storage is full, so the newest copy was not kept. Free some space; until then, what this phone has is shown."]);
+    expect(s.elements().map((e) => e.id).sort()).toEqual(['E1', 'E2']);
   });
 });
 
