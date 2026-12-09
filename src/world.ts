@@ -233,20 +233,26 @@ export class WorldSession {
       for (const f of written) laid[f] = (el as Record<string, unknown>)[f];
       r.base = laid as OwElement;
     }
-    for (const d of holders) if (this.writing.has(d)) this.rewrite.add(d);
+    // A delete being written, or whose put-back is being written, is written again once that write is done.
+    for (const d of holders) if (this.writing.has(d) || this.backing.has(d)) this.rewrite.add(d);
     for (const r of behind) {
       const laid: Record<string, unknown> = { ...r.base };
       for (const f of written) laid[f] = (el as Record<string, unknown>)[f];
       r.base = laid as OwElement;
       if (this.writing.has(r)) this.rewrite.add(r);
     }
-    const keyed = [...behind, ...holders].filter((r) => !this.writing.has(r));
+    const keyed = [...behind, ...holders].filter((r) => !this.writing.has(r) && !this.backing.has(r));
     if (keyed.length) await db.putOutboxRowsStill(this.id, keyed);
   }
   /** Deleted from this phone this session: their links stay hidden until keel's scrubbed copies arrive. */
   private deletedHere = new Set<string>();
   /** Rows `edit()` has put in the outbox and is still writing to the store (no key yet). */
   private writing = new Set<OutboxRow>();
+  /**
+   * Refused deletes whose held edits are being put back: the delete keeps holding them until the store
+   * has the put-back, so memory changes only once it has committed.
+   */
+  private backing = new Map<OutboxRow, Promise<void>>();
   /** Rows changed in memory while being written: written again once the store has given the key. */
   private rewrite = new Set<OutboxRow>();
   /** This person's own writes as they landed, per element, newest last (keel's stamp, the fields written). */
@@ -1155,10 +1161,15 @@ export class WorldSession {
       this.emit();
       return false;
     }
-    // A delete keel refused that still holds the edits it let go (its put-back write failed, or is still
-    // to come): they come back first, so this edit never takes their place. Then an element not on the
-    // screen (a delete waiting) takes no edit: refused before anything changes, in memory or the store.
-    for (const d of this.outbox.filter((r) => r.id === id && r.op === 'delete' && r.state === 'refused' && !!r.letGo?.length)) await this.putBack(d);
+    // A delete keel refused that still holds the edits it let go (its put-back write failed, is still to
+    // come, or is under way): they come back first, so this edit never takes their place. One already
+    // being put back is waited for, and put back again here if its write failed; saves made while it is
+    // written all wait on it, so they go on in the order they were made. Then an element not on
+    // the screen (a delete waiting) takes no edit: refused before anything changes, in memory or the store.
+    for (const d of this.outbox.filter((r) => r.id === id && r.op === 'delete' && r.state === 'refused' && !!r.letGo?.length)) {
+      await this.backing.get(d)?.catch(() => undefined);
+      if (d.letGo?.length && this.outbox.includes(d)) await this.putBack(d);
+    }
     if (!this.view.get(id)) throw new Error('That element is not on this phone.');
     // The element's row the web host refused, wherever it sits: this edit merges into it and sends it
     // again, with any edits queued behind it folded in first (all in memory before any await, so an
@@ -1392,6 +1403,9 @@ export class WorldSession {
   /** Delete an element: done here or queued to send (true), or nothing to delete (false). */
   async remove(id: string): Promise<boolean> {
     await this.mayWrite();
+    // A put-back under way for the element ends first: the edits it moves are then either in the outbox
+    // or still held by its delete, never both, and this delete lets them go once.
+    for (const d of this.outbox.filter((r) => r.id === id && this.backing.has(r))) await this.backing.get(d)?.catch(() => undefined);
     const el = this.view.get(id);
     if (!el) return false;
     if (this.isStub(id)) throw new Error(KNOWN_OF_REFUSAL);
@@ -1479,25 +1493,46 @@ export class WorldSession {
    * meanwhile, in one transaction with the delete row that held them.
    */
   async putBack(row: OutboxRow): Promise<void> {
-    const back = row.letGo ?? [];
-    if (!back.length) return;
-    const error = row.error;
-    delete row.letGo;
-    const added = back.filter((r) => !this.outbox.includes(r));
-    this.outbox.push(...added);
-    if (error) row.error = `${error} ${KEPT_AFTER_REFUSED_DELETE}`;
+    // One put-back at a time for a delete: a second call waits for the first.
+    const under = this.backing.get(row);
+    if (under) return under;
+    if (!row.letGo?.length) return;
+    const p = this.putBackNow(row);
+    this.backing.set(row, p);
     try {
-      await db.putOutboxRowsFolding(this.id, [...back, row], []);
+      await p;
+    } finally {
+      this.backing.delete(row);
+    }
+  }
+
+  /**
+   * The put-back's one store write, then memory: until it commits the delete still holds the edits, so
+   * an edit saved meanwhile waits for it (`edit()`), and a failed write leaves memory as it was.
+   */
+  private async putBackNow(row: OutboxRow): Promise<void> {
+    const back = [...row.letGo!];
+    const error = row.error;
+    const words = error ? `${error} ${KEPT_AFTER_REFUSED_DELETE}` : error;
+    const stored: OutboxRow = { ...row };
+    if (error) stored.error = words;
+    delete stored.letGo;
+    try {
+      await db.putOutboxRowsFolding(this.id, [...back, stored], []);
     } catch (e) {
-      // The store kept the delete holding them: held again here, put back at the next try or reload.
-      this.outbox = this.outbox.filter((r) => !added.includes(r));
-      row.letGo = back;
-      row.error = error;
+      // The store kept the delete holding them, put back at the next try or reload. A landing that laid
+      // its fields over them meanwhile is written into the delete's copy.
+      if (this.rewrite.delete(row)) await db.putOutboxRowsStill(this.id, [row]).catch(() => undefined);
       // The element is on the screen again all the same: the delete was refused, keel holds it.
       this.rebuild();
       this.emit();
       throw e;
     }
+    delete row.letGo;
+    if (error) row.error = words;
+    this.outbox.push(...back.filter((r) => !this.outbox.includes(r)));
+    // A landing laid its fields over them while the write was under way: written again.
+    if (this.rewrite.delete(row)) await db.putOutboxRowsStill(this.id, back);
     this.rebuild();
     this.emit();
     void this.flush();
@@ -2081,6 +2116,9 @@ export class WorldSession {
   }
 
   async retryRefused(row: OutboxRow): Promise<void> {
+    // A refused delete whose put-back is under way: resent once that write is done, never holding again
+    // the edits the write has put back.
+    await this.backing.get(row)?.catch(() => undefined);
     row.state = 'waiting';
     row.error = undefined;
     row.keepsText = undefined;

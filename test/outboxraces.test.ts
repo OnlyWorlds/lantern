@@ -456,3 +456,110 @@ describe('An edit of an element a waiting delete took off the screen', () => {
     expect(shape(s.outbox)).toEqual([['patch', 'description'], ['delete', '']]);
   });
 });
+
+describe('Edits of an element while its refused delete puts back the edits it held', () => {
+  const sentE1 = (keel: InstanceType<typeof SealKeel>) => keel.sent.filter((x) => x.id === 'E1').map((x) => Object.keys(x.body).filter((k) => k !== 'left_out_seal').join('+'));
+  const putBackWrite = (a: unknown[]) => a[0] === 'putOutboxRowsFolding' && Array.isArray(a[2]) && (a[2] as Row[]).some((r) => r.op === 'delete' && r.state === 'refused');
+  const rename = (s: Awaited<ReturnType<typeof world>>['s'], v: string) =>
+    s.edit('E1', { name: v }, s.serverCopy('E1'), s.writeSeal('E1', 'name')).then(() => 'saved', (e) => `threw ${(e as Error).message}`);
+  /** Two edits, a Delete keel refuses, and a put-back the store refused: the delete still holds both. */
+  const refusedAndStillHolding = async () => {
+    const w = await world({ plays: true });
+    const { s, keel } = w;
+    keel.offline = true;
+    await s.edit('E1', { traits: ['T1', 'T2'] }, s.serverCopy('E1'), s.writeSeal('E1', 'traits'));
+    await s.edit('E1', { description: 'mine' }, s.serverCopy('E1'), 'another-copy');
+    await s.remove('E1');
+    await s.flush();
+    const g = hold(putBackWrite, { fail: true });
+    keel.offline = false;
+    const fl = s.flush().catch(() => undefined);
+    await g.inside;
+    g.release();
+    await fl;
+    keel.offline = true;
+    return w;
+  };
+  /** A reload, then signal: what keel ends with. */
+  const reloadAndSend = async (id: string, keel: InstanceType<typeof SealKeel>) => {
+    forgetSession(id);
+    const again = await openWorld(id);
+    setPin(again.rec, keel.pin);
+    keel.offline = false;
+    await again.flush();
+    await again.flush();
+    return again;
+  };
+
+  it('two saves made during an edit\'s put-back land in the order they were made', async () => {
+    const { s, id, keel } = await refusedAndStillHolding();
+    // The first save's put-back commits and its answer is held; the second save comes meanwhile.
+    const g = hold(putBackWrite, { after: true });
+    const first = rename(s, 'first');
+    await g.inside;
+    const second = rename(s, 'second');
+    g.release();
+    expect(await first).toBe('saved');
+    expect(await second).toBe('saved');
+    const again = await reloadAndSend(id, keel);
+    expect(again.outbox.filter((r) => r.op !== 'delete')).toEqual([]);
+    expect(keel.els.get('E1')).toMatchObject({ description: 'mine', traits: ['T1', 'T2'], name: 'second' });
+  });
+
+  it('a save made during an edit\'s put-back whose write fails loses none of the held edits', async () => {
+    const { s, id, keel } = await refusedAndStillHolding();
+    const g = hold(putBackWrite, { fail: true });
+    const first = rename(s, 'first');
+    await g.inside;
+    const second = rename(s, 'second');
+    g.release();
+    // The first save meets the store's refusal and says so; the second puts them back and is saved.
+    expect(await first).toBe('threw the store refused the write');
+    expect(await second).toBe('saved');
+    await reloadAndSend(id, keel);
+    expect(sentE1(keel)).toEqual(['traits', 'description', 'name']);
+    expect(keel.els.get('E1')).toMatchObject({ description: 'mine', traits: ['T1', 'T2'], name: 'second' });
+  });
+
+  it("an edit saved during the flush's own put-back waits for it, then is saved behind the edits put back", async () => {
+    const { s, id, keel } = await world({ plays: true });
+    keel.offline = true;
+    await s.edit('E1', { traits: ['T1', 'T2'] }, s.serverCopy('E1'), s.writeSeal('E1', 'traits'));
+    await s.edit('E1', { description: 'mine' }, s.serverCopy('E1'), 'another-copy');
+    await s.remove('E1');
+    const g = hold(putBackWrite);
+    keel.offline = false;
+    const fl = s.flush();
+    await g.inside;
+    const r = rename(s, 'renamed');
+    g.release();
+    await fl;
+    expect(await r).toBe('saved');
+    await s.flush();
+    await s.flush();
+    expect(sentE1(keel)).toEqual(['traits', 'description', 'name']);
+    expect(keel.els.get('E1')).toMatchObject({ description: 'mine', traits: ['T1', 'T2'], name: 'renamed' });
+    forgetSession(id);
+    const again = await openWorld(id);
+    expect(again.outbox.filter((r) => r.op !== 'delete')).toEqual([]);
+  });
+
+  it('a Delete pressed while Let it go puts them back lets each go once', async () => {
+    const { s, id, keel } = await refusedAndStillHolding();
+    const del = s.outbox.find((r) => r.op === 'delete')!;
+    const g = hold(putBackWrite);
+    const dropped = s.drop(del);
+    await g.inside;
+    const removed = s.remove('E1');
+    g.release();
+    await dropped;
+    await expect(removed).resolves.toBe(true);
+    // The edits are held once, by the new delete; nothing else of the element is in the store.
+    const rows = await db.outboxRows(id);
+    expect(shape(rows)).toEqual([['delete', '']]);
+    expect(rows[0].letGo?.map((r) => Object.keys(r.values).join('+'))).toEqual(['traits', 'description']);
+    // keel refuses this delete too: each edit is sent once.
+    await reloadAndSend(id, keel);
+    expect(sentE1(keel)).toEqual(['traits', 'description']);
+  });
+});
