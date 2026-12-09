@@ -431,12 +431,11 @@ export function sortView(s: WorldSession): View {
     const k = kept;
     const plan = k.plan!;
     let gone = 0;
-    let held = 0;
     // One write run per world, wherever the screen is: leaving and coming back joins this run
     // instead of starting a second one over the same steps (the merge gate).
     const run = (async () => {
       // The kept sort is the run's state: its step moves with each write and is saved after it.
-      ({ gone, held } = await runWrites(s, k as Kept & WriteRun, () => writeKept(s.id, k)));
+      ({ gone } = await runWrites(s, k as Kept & WriteRun, () => writeKept(s.id, k)));
       writeKept(s.id, null);
     })();
     writingRun.set(s.id, run);
@@ -445,16 +444,10 @@ export function sortView(s: WorldSession): View {
     try {
       await run;
       kept = null;
-      // By element: one element's writes split by seal are one change. One a delete of the person's
-      // still waits on is not written yet, and not removed: it waits with that delete.
-      const done = planElements(plan) - gone - held;
+      // By element: one element's writes split by seal are one change.
+      const done = planElements(plan) - gone;
       toast(
         (done ? `${plural(done, 'change')} written. ` : '') +
-          (held
-            ? held === 1
-              ? '1 change waits with your delete of its element: it is sent if OnlyWorlds refuses the delete. '
-              : `${held} changes wait with your deletes of their elements: each is sent if OnlyWorlds refuses its delete. `
-            : '') +
           (gone ? `${plural(gone, 'element')} had been removed elsewhere, so nothing was added to it. ` : '') +
           'The notes are filed as Sorted.',
       );

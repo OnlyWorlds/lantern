@@ -253,8 +253,6 @@ export class WorldSession {
    * has the put-back, so memory changes only once it has committed.
    */
   private backing = new Map<OutboxRow, Promise<void>>();
-  /** Deletes `remove()` is writing to the store (no key yet), each with the end of that write. */
-  private deleting = new Map<OutboxRow, Promise<void>>();
   /** Rows changed in memory while being written: written again once the store has given the key. */
   private rewrite = new Set<OutboxRow>();
   /** This person's own writes as they landed, per element, newest last (keel's stamp, the fields written). */
@@ -1265,7 +1263,57 @@ export class WorldSession {
       } else {
         const el = this.view.get(id);
         if (!el) throw new Error('That element is not on this phone.');
-        made = this.newRow(id, el.type, rest, restPhoto, baseAtOpen, sealNow, this.outbox.filter((r) => r.id === id));
+        // A row for this element still in the outbox (being sent, a create not landed, a conflict): this
+        // edit follows it. Its base stays the copy its values were drawn against (a sheet's open, a plan's
+        // fixing), so a change made elsewhere since is the 412 rule's to judge, never written over; the
+        // rows ahead lay their own fields over it as they land (`settle`). A field the view drew from a row
+        // ahead was drawn against that row's copy, so its base is that row's base for it (the copy may
+        // hold a change made elsewhere that the view never showed). Only with no such copy, a create or
+        // delete ahead, or a row ahead holding the field with no base yet, is its base the server's copy
+        // at the moment it is sent.
+        const ahead = this.outbox.filter((r) => r.id === id);
+        const holder = (f: string) => [...ahead].reverse().find((r) => rowHolds(r, f));
+        const late = ahead.length > 0 && (!baseAtOpen || ahead.some((r) => r.op !== 'patch') || editFields.some((f) => { const h = holder(f); return !!h && (!h.base || !!h.lateBase); }));
+        let base = late ? undefined : baseAtOpen ?? this.truth.get(id);
+        const drawnSeq = Number(base?.change_seq ?? 0);
+        if (base && ahead.length) {
+          const laid: Record<string, unknown> = { ...base };
+          for (const f of editFields) {
+            const h = holder(f);
+            if (!h?.base) continue;
+            for (const g of [f, PAIR_PARTNER[f]].filter(Boolean)) laid[g] = (h.base as Record<string, unknown>)[g];
+            // The base is no newer than the oldest copy a field of it came from, so keel's 412 lets the
+            // rule judge it.
+            laid.change_seq = Math.min(Number(laid.change_seq ?? 0), Number(h.base.change_seq ?? 0));
+          }
+          base = laid as OwElement;
+        }
+        // This person's own writes that landed after the copy the edit was drawn against are theirs, never
+        // a change made elsewhere: their fields (a pair's both columns) are laid over the base as a landing
+        // lays them over the rows behind it, the stamp kept. A field the view drew from a row ahead keeps
+        // that row's base.
+        const drawnAt = Number(baseAtOpen?.change_seq ?? 0);
+        const own = base ? (this.ownLanded.get(id) ?? []).filter((e) => e.seq > drawnAt) : [];
+        if (base && own.length) {
+          const laid: Record<string, unknown> = { ...base };
+          const fromAhead = new Set(editFields.filter((f) => holder(f)).flatMap((f) => [f, PAIR_PARTNER[f]].filter(Boolean)));
+          for (const e of own) for (const [f, v] of Object.entries(e.values)) if (!fromAhead.has(f)) laid[f] = v;
+          base = laid as OwElement;
+        }
+        made = {
+          op: ahead.length || base ? 'patch' : 'create',
+          type: el.type,
+          id,
+          base,
+          // The drawn copy's stamp, kept beside a base stamp a field from a row ahead lowered.
+          drawnSeq: base && Number(base.change_seq ?? 0) !== drawnSeq ? drawnSeq : undefined,
+          lateBase: late || undefined,
+          seal: sealNow,
+          values: rest,
+          photo: restPhoto,
+          state: 'waiting',
+          createdAt: new Date().toISOString(),
+        };
         puts.push(made);
       }
     }
@@ -1297,114 +1345,6 @@ export class WorldSession {
     this.emit();
     void this.flush();
     return replaced.length > 0;
-  }
-
-  /**
-   * An edit's own row, made to follow `ahead` (the element's rows it will stand behind). A row for this
-   * element still in the outbox (being sent, a create not landed, a conflict): this edit follows it. Its
-   * base stays the copy its values were drawn against (a sheet's open, a plan's fixing), so a change made
-   * elsewhere since is the 412 rule's to judge, never written over; the rows ahead lay their own fields
-   * over it as they land (`settle`). A field the view drew from a row ahead was drawn against that row's
-   * copy, so its base is that row's base for it (the copy may hold a change made elsewhere that the view
-   * never showed). Only with no such copy, a create or delete ahead, or a row ahead holding the field with
-   * no base yet, is its base the server's copy at the moment it is sent.
-   */
-  private newRow(id: string, type: string, rest: Record<string, unknown>, restPhoto: Blob | undefined, baseAtOpen: OwElement | undefined, sealNow: string | null, ahead: OutboxRow[]): OutboxRow {
-    const editFields = [...Object.keys(rest), ...(restPhoto ? ['image_url'] : [])];
-    const holder = (f: string) => [...ahead].reverse().find((r) => rowHolds(r, f));
-    const late = ahead.length > 0 && (!baseAtOpen || ahead.some((r) => r.op !== 'patch') || editFields.some((f) => { const h = holder(f); return !!h && (!h.base || !!h.lateBase); }));
-    let base = late ? undefined : baseAtOpen ?? this.truth.get(id);
-    const drawnSeq = Number(base?.change_seq ?? 0);
-    if (base && ahead.length) {
-      const laid: Record<string, unknown> = { ...base };
-      for (const f of editFields) {
-        const h = holder(f);
-        if (!h?.base) continue;
-        for (const g of [f, PAIR_PARTNER[f]].filter(Boolean)) laid[g] = (h.base as Record<string, unknown>)[g];
-        // The base is no newer than the oldest copy a field of it came from, so keel's 412 lets the
-        // rule judge it.
-        laid.change_seq = Math.min(Number(laid.change_seq ?? 0), Number(h.base.change_seq ?? 0));
-      }
-      base = laid as OwElement;
-    }
-    // This person's own writes that landed after the copy the edit was drawn against are theirs, never
-    // a change made elsewhere: their fields (a pair's both columns) are laid over the base as a landing
-    // lays them over the rows behind it, the stamp kept. A field the view drew from a row ahead keeps
-    // that row's base.
-    const drawnAt = Number(baseAtOpen?.change_seq ?? 0);
-    const own = base ? (this.ownLanded.get(id) ?? []).filter((e) => e.seq > drawnAt) : [];
-    if (base && own.length) {
-      const laid: Record<string, unknown> = { ...base };
-      const fromAhead = new Set(editFields.filter((f) => holder(f)).flatMap((f) => [f, PAIR_PARTNER[f]].filter(Boolean)));
-      for (const e of own) for (const [f, v] of Object.entries(e.values)) if (!fromAhead.has(f)) laid[f] = v;
-      base = laid as OwElement;
-    }
-    return {
-      op: ahead.length || base ? 'patch' : 'create',
-      type,
-      id,
-      base,
-      // The drawn copy's stamp, kept beside a base stamp a field from a row ahead lowered.
-      drawnSeq: base && Number(base.change_seq ?? 0) !== drawnSeq ? drawnSeq : undefined,
-      lateBase: late || undefined,
-      seal: sealNow,
-      values: rest,
-      photo: restPhoto,
-      state: 'waiting',
-      createdAt: new Date().toISOString(),
-    };
-  }
-
-  /**
-   * A sort plan's write. An element a waiting delete took off the screen keeps the write with the edits
-   * that delete let go ('held'): put back with them if keel refuses the delete, gone with them when it
-   * lands. Any other element on this phone takes it as an edit ('written'); one not on it at all was
-   * removed elsewhere ('gone').
-   */
-  async editOrHold(id: string, values: Record<string, unknown>, baseAtOpen: OwElement | undefined, seal: string | null): Promise<'written' | 'held' | 'gone'> {
-    for (;;) {
-      const d = this.outbox.find((r) => r.id === id && r.op === 'delete' && r.state !== 'refused');
-      if (!d || this.isLocal) break;
-      // Not while keel is answering it, or while the store has not yet given it its key: that comes first.
-      if (d.state === 'sending') {
-        await this.flushChain;
-        continue;
-      }
-      const keying = this.deleting.get(d);
-      if (keying) {
-        await keying;
-        continue;
-      }
-      await this.holdWith(d, values, baseAtOpen, seal);
-      return 'held';
-    }
-    const refused = this.outbox.some((r) => r.id === id && r.op === 'delete' && r.state === 'refused' && !!r.letGo?.length);
-    if (!refused && !this.view.get(id)) return 'gone';
-    await this.edit(id, values, baseAtOpen, seal);
-    return 'written';
-  }
-
-  /**
-   * The write held with a waiting delete, behind the edits it let go, made as the edit would have been
-   * had it come before the Delete. Written into the delete's row first, then memory. It has no key until
-   * a put-back gives it one (`putBackNow`).
-   */
-  private async holdWith(d: OutboxRow, values: Record<string, unknown>, baseAtOpen: OwElement | undefined, seal: string | null): Promise<void> {
-    await this.mayWrite();
-    const held = d.letGo ?? [];
-    const ahead = [...this.outbox.filter((r) => r.id === d.id && r !== d), ...held];
-    const made = this.newRow(d.id, d.type, { ...values }, undefined, baseAtOpen, sealText(seal), ahead);
-    // Never sent while the store takes it; a landing meanwhile lays over what it holds in memory, written
-    // again after.
-    this.writing.add(d);
-    try {
-      await db.putOutboxRowsStill(this.id, [{ ...d, letGo: [...held, made] }]);
-    } finally {
-      this.writing.delete(d);
-    }
-    d.letGo = [...(d.letGo ?? []), made];
-    if (this.rewrite.delete(d)) await db.putOutboxRowsStill(this.id, [d]);
-    void this.flush();
   }
 
   /**
@@ -1528,9 +1468,6 @@ export class WorldSession {
     }
     this.rebuild();
     this.emit();
-    // A sort plan's write for the element waits until the store has given the delete its key (`editOrHold`).
-    let keyed!: () => void;
-    if (!nothingSent) this.deleting.set(row, new Promise<void>((r) => (keyed = r)));
     try {
       const seqs = await db.putOutboxRowsFolding(this.id, nothingSent ? [] : [row], drop.map((r) => r.seq!));
       if (!nothingSent) row.seq = seqs[0];
@@ -1542,10 +1479,6 @@ export class WorldSession {
       throw e;
     } finally {
       this.writing.delete(row);
-      if (!nothingSent) {
-        this.deleting.delete(row);
-        keyed();
-      }
     }
     if (!nothingSent && this.rewrite.delete(row)) await db.putOutboxRow(this.id, row);
     this.rebuild();
@@ -1575,22 +1508,17 @@ export class WorldSession {
 
   /**
    * The put-back's one store write, then memory: until it commits the delete still holds the edits, so
-   * an edit saved meanwhile waits for it (`edit()`), and a failed write leaves memory as it was. A held
-   * write with no key yet (a sort plan's, `holdWith`) takes a new one, and the delete moves behind it
-   * under a new key of its own, so every edit put back stands ahead of the delete.
+   * an edit saved meanwhile waits for it (`edit()`), and a failed write leaves memory as it was.
    */
   private async putBackNow(row: OutboxRow): Promise<void> {
     const back = [...row.letGo!];
     const error = row.error;
     const words = error ? `${error} ${KEPT_AFTER_REFUSED_DELETE}` : error;
-    const moves = back.some((r) => r.seq === undefined);
     const stored: OutboxRow = { ...row };
     if (error) stored.error = words;
     delete stored.letGo;
-    if (moves) delete stored.seq;
-    let seqs: number[];
     try {
-      seqs = await db.putOutboxRowsFolding(this.id, [...back, stored], moves ? [row.seq!] : []);
+      await db.putOutboxRowsFolding(this.id, [...back, stored], []);
     } catch (e) {
       // The store kept the delete holding them, put back at the next try or reload. A landing that laid
       // its fields over them meanwhile is written into the delete's copy.
@@ -1600,10 +1528,6 @@ export class WorldSession {
       this.emit();
       throw e;
     }
-    back.forEach((r, i) => {
-      if (r.seq === undefined) r.seq = seqs[i];
-    });
-    if (moves) row.seq = seqs[back.length];
     delete row.letGo;
     if (error) row.error = words;
     this.outbox.push(...back.filter((r) => !this.outbox.includes(r)));
