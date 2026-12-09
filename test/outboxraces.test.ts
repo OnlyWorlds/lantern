@@ -562,4 +562,29 @@ describe('Edits of an element while its refused delete puts back the edits it he
     await reloadAndSend(id, keel);
     expect(sentE1(keel)).toEqual(['traits', 'description']);
   });
+
+  it('an edit and a Try again that both wait on a put-back the store refuses leave no delete holding them', async () => {
+    const { s, id, keel } = await refusedAndStillHolding();
+    const del = s.outbox.find((r) => r.op === 'delete')!;
+    const g = hold(putBackWrite, { fail: true });
+    const first = s.putBack(del).catch(() => undefined);
+    await g.inside;
+    const edited = rename(s, 'renamed');
+    const retried = s.retryRefused(del).then(() => 'retried', (e) => `threw ${(e as Error).message}`);
+    g.release();
+    await first;
+    const e = await edited;
+    await retried;
+    // Memory and store agree: no delete still holds an edit that is also in the outbox.
+    const rows = await db.outboxRows(id);
+    expect(rows.filter((r) => r.letGo?.length)).toEqual([]);
+    expect(e).toBe('saved');
+    const again = await reloadAndSend(id, keel);
+    expect(again.outbox.filter((r) => r.letGo?.length)).toEqual([]);
+    // Each held edit is sent once. The Try again resent the delete, and keel refused it again; the edit
+    // saved after the Try again waits behind that refused delete, as any later row does.
+    expect(sentE1(keel)).toEqual(['traits', 'description']);
+    expect(shape(again.outbox)).toEqual([['delete', ''], ['patch', 'name']]);
+    expect(again.outbox[0].state).toBe('refused');
+  });
 });

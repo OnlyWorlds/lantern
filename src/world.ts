@@ -2117,8 +2117,12 @@ export class WorldSession {
 
   async retryRefused(row: OutboxRow): Promise<void> {
     // A refused delete whose put-back is under way: resent once that write is done, never holding again
-    // the edits the write has put back.
+    // the edits the write has put back. One still holding them (its put-back failed) puts them back first,
+    // so they go ahead of it; a store that refuses again leaves it as it was. Then read again: an edit may
+    // have taken its place meanwhile.
     await this.backing.get(row)?.catch(() => undefined);
+    if (row.op === 'delete' && row.letGo?.length) await this.putBack(row);
+    if (!this.outbox.includes(row) || row.state !== 'refused') return;
     row.state = 'waiting';
     row.error = undefined;
     row.keepsText = undefined;
