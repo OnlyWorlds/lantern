@@ -325,8 +325,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
 
   // Every edit() call is one of the person's acts, numbered in the order made (Q's intents).
   let intent = 0;
-  /** Every edit() call's fields, and those still waiting when a Delete was pressed (D). */
-  const edits: { id: string; f: string; n: number; value: unknown }[] = [];
+  /** The edits waiting in the outbox when a Delete was pressed (D). */
   const atDelete: { id: string; f: string; n: number; value: unknown }[] = [];
   // Let it go, on any row but a delete: the person's choice over its values (D).
   const origDrop = s.drop.bind(s);
@@ -344,7 +343,6 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
     const n = ++intent;
     for (const [f, v] of Object.entries(values)) {
       keel.intend(eid, f, v, n);
-      edits.push({ id: eid, f, n, value: v });
       const lf = f === 'element_type' ? 'element_id' : f;
       const d = drawCtx ?? planDraws.get(`${eid}.${lf}`);
       if (d) keel.intendDraw(n, lf, d.lo, d.seals);
@@ -605,7 +603,14 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
         break;
       case 'remove':
         // Delete, after its warning: queued like any change, sent in order.
-        atDelete.push(...edits.filter((e) => e.id === st.el && !keel.covered(e.id, e.f, e.n)));
+        // The edits a delete lets go: the values of the element's rows not being sent, each named by the
+        // newest edit that saved it.
+        for (const r of s.outbox.filter((x) => x.id === st.el && x.op !== 'delete' && x.state !== 'sending')) {
+          for (const [f, v] of Object.entries(r.values)) {
+            const n = keel.lastIntent.get(`${st.el}.${f}|${JSON.stringify(v ?? null)}`);
+            if (n !== undefined) atDelete.push({ id: st.el, f, n, value: v });
+          }
+        }
         try {
           await s.remove(st.el);
         } catch (e) {
