@@ -12,7 +12,7 @@ import { fieldLabel, TYPES, typeColor, typeLabel } from '../schema';
 import { buildSlice, fitNotes, notesPayload, noteText, planWrites, sanitizeRows, tooLong, type SortRow, type Target, type Ticked, type Write } from '../sortplan';
 import { sortNotes, SortRefused, type Sorted } from '../sort';
 import { ownKeyRefusedLine, paidLine } from '../own-key';
-import { fixPlan, planElements, planProgress, runWrites, type WriteRun } from '../sortwrite';
+import { fixPlan, planElements, planProgress, runWrites, writtenWords, type WriteRun } from '../sortwrite';
 
 /** The run's line, counted by element. */
 const progressLine = ({ done, total }: { done: number; total: number }) => `Writing what you ticked: ${Math.min(done, total)} of ${total} done.`;
@@ -431,11 +431,12 @@ export function sortView(s: WorldSession): View {
     const k = kept;
     const plan = k.plan!;
     let gone = 0;
+    let deleting = 0;
     // One write run per world, wherever the screen is: leaving and coming back joins this run
     // instead of starting a second one over the same steps (the merge gate).
     const run = (async () => {
       // The kept sort is the run's state: its step moves with each write and is saved after it.
-      ({ gone } = await runWrites(s, k as Kept & WriteRun, () => writeKept(s.id, k)));
+      ({ gone, deleting } = await runWrites(s, k as Kept & WriteRun, () => writeKept(s.id, k)));
       writeKept(s.id, null);
     })();
     writingRun.set(s.id, run);
@@ -444,13 +445,7 @@ export function sortView(s: WorldSession): View {
     try {
       await run;
       kept = null;
-      // By element: one element's writes split by seal are one change.
-      const done = planElements(plan) - gone;
-      toast(
-        (done ? `${plural(done, 'change')} written. ` : '') +
-          (gone ? `${plural(gone, 'element')} had been removed elsewhere, so nothing was added to it. ` : '') +
-          'The notes are filed as Sorted.',
-      );
+      toast(writtenWords(planElements(plan), gone, deleting));
       if (main.isConnected) go(`#/w/${s.id}/t/narrative?unsorted`, true);
     } catch (e) {
       failed = true;

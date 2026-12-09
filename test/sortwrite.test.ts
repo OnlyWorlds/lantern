@@ -21,7 +21,7 @@ const { openWorld, forgetSession } = await import('../src/world');
 const { setPin } = await import('../src/pin');
 const db = await import('../src/db');
 const { planWrites, buildSlice } = await import('../src/sortplan');
-const { fixPlan, planElements, planProgress, runWrites } = await import('../src/sortwrite');
+const { fixPlan, planElements, planProgress, runWrites, writtenWords } = await import('../src/sortwrite');
 
 type El = Record<string, unknown> & { id: string; type: string; change_seq: number };
 /** A keel that answers what these cases need: the feed, creates, If-Match patches (412 with the current copy), the PIN on writes. */
@@ -245,6 +245,31 @@ describe('the counts, by element', () => {
     await s.pull();
     const { gone } = await runWrites(s, { plan: fixPlan(split), notes: [] }, () => {});
     expect(gone).toBe(1);
+  });
+
+  it('an element whose delete waits on this phone is counted as that, never as removed elsewhere', async () => {
+    keel.put({ id: A, type: 'character', name: 'Ada', description: 'Ada.' });
+    const s = await world(false);
+    await s.pull();
+    const p = planWrites([{ key: '0', row: addToA('B.') }], (id) => s.get(id), new Set([A]), ctxOf(s));
+    // Delete pressed after the plan was fixed; with no PIN it waits in the outbox.
+    await s.remove(A);
+    const ran = await runWrites(s, { plan: fixPlan(p.writes), notes: [] }, () => {});
+    expect(ran).toEqual({ gone: 0, deleting: 1 });
+    // Nothing is written to it: the delete is the only row.
+    expect(s.outbox.map((r) => r.op)).toEqual(['delete']);
+  });
+});
+
+describe("the run's words", () => {
+  it('says an element whose delete waits on this phone in its own sentence', () => {
+    expect(writtenWords(2, 0, 1)).toBe('1 change written. 1 element waits to be deleted on this phone, so nothing was added to it. The notes are filed as Sorted.');
+    expect(writtenWords(3, 0, 2)).toBe('1 change written. 2 elements wait to be deleted on this phone, so nothing was added to them. The notes are filed as Sorted.');
+  });
+
+  it('keeps "removed elsewhere" for an element gone at keel or on another device', () => {
+    expect(writtenWords(3, 1, 1)).toBe('1 change written. 1 element waits to be deleted on this phone, so nothing was added to it. 1 element had been removed elsewhere, so nothing was added to it. The notes are filed as Sorted.');
+    expect(writtenWords(1, 0, 0)).toBe('1 change written. The notes are filed as Sorted.');
   });
 });
 
