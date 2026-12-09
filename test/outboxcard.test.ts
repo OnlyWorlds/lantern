@@ -57,9 +57,16 @@ const refusing = {
   retryRefused: () => Promise.reject(new Error('the store refused the write')),
   drop: () => Promise.reject(new Error('the store refused the write')),
 };
-const press = async (label: string) => {
+const { StoreRefused } = await import('../src/db');
+const full = new StoreRefused(new DOMException('The quota has been exceeded.', 'QuotaExceededError'));
+const storeFull = {
+  get: () => undefined,
+  retryRefused: () => Promise.reject(full),
+  drop: () => Promise.reject(full),
+};
+const press = async (label: string, s: object = refusing) => {
   body.children = [];
-  const card = refusedCard(refusing as never, row) as unknown as FakeNode;
+  const card = refusedCard(s as never, row) as unknown as FakeNode;
   card.all().find((n) => n.tag === 'button' && n.textContent === label)!.click();
   await new Promise((r) => setTimeout(r, 0));
   return body.all().find((n) => n.className === 'toast')?.textContent;
@@ -72,5 +79,11 @@ describe("A refused row's buttons when the store refuses", () => {
 
   it('Let it go says the failure', async () => {
     expect(await press('Let it go')).toBe('the store refused the write');
+  });
+
+  it("a full phone is said in words a person can act on, the row and its edits kept: both buttons", async () => {
+    const said = "This phone's storage is full. Nothing is lost: free some space on the phone, then try again.";
+    expect(await press('Try again', storeFull)).toBe(said);
+    expect(await press('Let it go', storeFull)).toBe(said);
   });
 });

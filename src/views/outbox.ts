@@ -3,10 +3,10 @@
 import type { OwElement } from '@onlyworlds/sdk';
 import { h, plural } from '../dom';
 import { fieldInfo, fieldLabel, isEmptyValue } from '../schema';
-import { elName, errorText, tabbar, toast, topbar } from '../ui';
+import { elName, errorText, storeWords, tabbar, toast, topbar } from '../ui';
 import { markWords } from '../hidden';
 import { movedFields, seqOf, type WorldSession } from '../world';
-import type { OutboxRow } from '../db';
+import { StoreRefused, type OutboxRow } from '../db';
 import { askPin, pinSheet, type View } from './world';
 import { afterPress } from '../press';
 import { waitingLine } from '../sendwait';
@@ -97,8 +97,8 @@ function goneCard(s: WorldSession, row: OutboxRow): HTMLElement {
 }
 
 export function refusedCard(s: WorldSession, row: OutboxRow): HTMLElement {
-  // A failure (the store refusing the write) is said as a save's is, never swallowed.
-  const said = (act: Promise<unknown>) => void act.catch((e) => toast(errorText(e)));
+  // A failure is said, never swallowed; the store refusing the write keeps the row and what it holds.
+  const said = (act: Promise<unknown>) => void act.catch((e) => toast(e instanceof StoreRefused ? storeWords(e, true) : errorText(e)));
   const retry = h('button', { class: 'btn', type: 'button' }, 'Try again');
   retry.addEventListener('click', () => said(s.retryRefused(row)));
   const drop = h('button', { class: 'btn', type: 'button' }, 'Let it go');

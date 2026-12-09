@@ -6,6 +6,7 @@ import { supertypeWord, typeAbbr, typeColor, typeName } from './schema';
 import { isKnownOf } from './knownof';
 import { proposedWord } from './review';
 import { hiddenWord, markWords } from './hidden';
+import { StoreRefused } from './db';
 
 /** replace: the screen we leave (a form just submitted) drops out of Back's history. */
 export function go(hash: string, replace = false): void {
@@ -170,7 +171,24 @@ export function pinWhileTyping(btn: HTMLElement, field: HTMLElement): void {
   });
 }
 
+/**
+ * A store refusal in words a person can act on. A save (the default) kept nothing of itself in the
+ * phone's storage, so it says so. `kept`: a refused row's Try again or Let it go, whose failure leaves
+ * the row and every edit it holds in the store as they were, so nothing is lost.
+ */
+export function storeWords(e: StoreRefused, kept = false): string {
+  if (kept) {
+    return e.full
+      ? "This phone's storage is full. Nothing is lost: free some space on the phone, then try again."
+      : "This phone's storage refused the write. Nothing is lost: try again.";
+  }
+  return e.full
+    ? "This phone's storage is full, so this was not saved on the phone. Free some space, then try again."
+    : "This phone's storage refused the write, so this was not saved on the phone. Try again.";
+}
+
 export function errorText(e: unknown): string {
+  if (e instanceof StoreRefused) return storeWords(e);
   if (e instanceof Error) {
     if (/Failed to fetch|NetworkError|Load failed|network/i.test(e.message)) return 'No connection. Try again when you have signal.';
     return e.message;

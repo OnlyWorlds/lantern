@@ -293,11 +293,15 @@ export class WorldSession {
     // keel's wait outlives a reload: the time it ends is kept, never a timer.
     s.sendWait = await readWait(waitScope(rec));
     // A row caught mid-send when the app closed goes back to waiting: a create carries its
-    // Idempotency-Key and a patch its If-Match, so sending it again is safe.
+    // Idempotency-Key and a patch its If-Match, so sending it again is safe. A store that refuses that
+    // write (a full phone) never keeps the world shut: the row waits here all the same, and the store
+    // keeps it as 'sending', which the next load reads the same way.
     for (const r of s.outbox) {
       if (r.state === 'sending') {
         r.state = 'waiting';
-        await db.putOutboxRow(id, r);
+        await db.putOutboxRow(id, r).catch((e) => {
+          if (!(e instanceof db.StoreRefused)) throw e;
+        });
       }
     }
     // A delete keel refused whose edits were not yet put back (the app closed between the two writes).
@@ -1114,6 +1118,12 @@ export class WorldSession {
     } else if (e instanceof OwApiError) {
       this.status = 'error';
       this.statusText = e.status === 401 || e.status === 403 ? keyRefusalText(this.keyRefusal) : e.message;
+    } else if (e instanceof db.StoreRefused) {
+      // A read that came back and could not be kept: what was kept before is what is shown.
+      this.status = 'error';
+      this.statusText = e.full
+        ? "This phone's storage is full, so the newest copy was not saved. Free some space: what this phone has is shown."
+        : "This phone's storage refused the newest copy. What this phone has is shown; try again.";
     } else {
       this.status = 'error';
       this.statusText = e instanceof Error ? e.message : String(e);

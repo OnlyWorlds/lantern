@@ -6,14 +6,21 @@ import { describe, expect, it, vi } from 'vitest';
 type Gate = { when: (a: unknown[]) => boolean; after?: boolean; fail?: boolean; entered: () => void; wait: Promise<void> };
 /** One held write at a time: the next outbox write the gate's test matches waits for its release. */
 let held: Gate | null = null;
-/** Every outbox write this test matches is refused by the store, until it is cleared (a full phone). */
-let refusing: ((a: unknown[]) => boolean) | null = null;
+/**
+ * Every outbox write this test matches is refused by the store, until it is cleared (a full phone);
+ * an Error back is thrown instead (a failure that is not the store's refusal).
+ */
+let refusing: ((a: unknown[]) => boolean | Error) | null = null;
 
 vi.mock('../src/db', async (orig) => {
   const real = (await orig()) as Record<string, (...a: unknown[]) => Promise<unknown>>;
+  // A refusal as the store gives one: the db module's own StoreRefused, its words from the browser.
+  const Refused = (real as unknown as { StoreRefused: new (from: unknown) => Error }).StoreRefused;
+  const refused = () => new Refused(new Error('the store refused the write'));
   const wrap = (name: string) =>
     async (...a: unknown[]) => {
-      if (refusing?.([name, ...a])) throw new Error('the store refused the write');
+      const no = refusing?.([name, ...a]);
+      if (no) throw no instanceof Error ? no : refused();
       const g = held;
       if (g && g.when([name, ...a])) {
         held = null;
@@ -26,7 +33,7 @@ vi.mock('../src/db', async (orig) => {
         }
         g.entered();
         await g.wait;
-        if (g.fail) throw new Error('the store refused the write');
+        if (g.fail) throw refused();
       }
       return real[name](...a);
     };
@@ -333,6 +340,56 @@ describe('A delete keel refuses (a member deletes only what it made)', () => {
     g.release();
     await p;
     expect(shape(await db.outboxRows(id))).toEqual([['delete', '']]);
+  });
+});
+
+describe('A row caught mid-send when the app closed, on a phone whose store refuses', () => {
+  /**
+   * An edit of E9 waiting, written to the store as 'sending' (the app closed while it was being sent),
+   * and the session let go. E9 is these cases' own: an earlier case's send still under way reaches the
+   * one global fetch, and so this keel, with E1.
+   */
+  async function caught() {
+    const w = await world();
+    w.keel.ownerPut({ id: 'E9', type: 'character', name: 'E9', description: 'd0' });
+    w.keel.madeByPhone.add('E9');
+    await w.s.pull();
+    w.keel.offline = true;
+    await w.s.edit('E9', { description: 'd1' }, w.s.serverCopy('E9'), w.s.writeSeal('E9', 'description'));
+    await w.s.flush();
+    forgetSession(w.id);
+    await db.putOutboxRow(w.id, { ...w.s.outbox[0], state: 'sending' });
+    w.keel.offline = false;
+    return w;
+  }
+
+  it('opens the world with the row waiting, sends it, and the store keeps it until then', async () => {
+    const { id, keel } = await caught();
+    refusing = (a) => a[0] === 'putOutboxRow';
+    try {
+      const again = await openWorld(id);
+      expect(again.outbox.map((r) => [r.op, r.state])).toEqual([['patch', 'waiting']]);
+      expect((await db.outboxRows(id)).map((r) => r.state)).toEqual(['sending']);
+      expect(again.get('E9')?.description).toBe('d1');
+      // It is sent from here, once, and the store lets it go when it lands.
+      await again.flush();
+      expect(keel.sent.filter((b) => b.id === 'E9' && b.body.description === 'd1')).toHaveLength(1);
+      expect(keel.els.get('E9')?.description).toBe('d1');
+      expect(again.outbox).toEqual([]);
+      expect(await db.outboxRows(id)).toEqual([]);
+    } finally {
+      refusing = null;
+    }
+  });
+
+  it('still refuses to open on any other failure of that write', async () => {
+    const { id } = await caught();
+    refusing = (a) => (a[0] === 'putOutboxRow' ? new Error('database lantern-x is blocked by another tab') : false);
+    try {
+      await expect(openWorld(id)).rejects.toThrow('blocked by another tab');
+    } finally {
+      refusing = null;
+    }
   });
 });
 

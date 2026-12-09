@@ -468,7 +468,7 @@ export async function putOnline(localId: string, pin: string, onStep: (text: str
       if (isHostRefusal(e)) {
         throw new OnlineSaid(`The world is online, but ${hostRefusalText(e, "this phone's ask for its key", 'Your phone copy is kept; try again.').replace(/^The web host/, 'the web host')}`);
       }
-      throw new OnlineSaid(`The world is online, but this phone could not get its key (${e instanceof Error ? e.message : String(e)}). Your phone copy is kept; try again.`);
+      throw new OnlineSaid(`The world is online, but this phone could not get its key (${whyNot(e)}). Your phone copy is kept; try again.`);
     }
   }
   const client = new OwV2Client({ apiKey: p.key, apiPin: pin, baseUrl: API_BASE, client: LANTERN_CLIENT_NAME, fetch: fetchThatHolds(putScope(localId)) });
@@ -510,7 +510,7 @@ export async function putOnline(localId: string, pin: string, onStep: (text: str
       // it: a plain "try again" would send a person into the same refusal all day.
       const why = pictureRefusalText(e);
       if (why) throw new OnlineSaid(`The world is online, but its pictures did not arrive: ${why[0].toLowerCase()}${why.slice(1)} Your phone copy is kept.`);
-      throw new OnlineSaid(`The world is online, but its pictures did not arrive (${e instanceof Error ? e.message : String(e)}). Your phone copy is kept; try again.`);
+      throw new OnlineSaid(`The world is online, but its pictures did not arrive (${whyNot(e)}). Your phone copy is kept; try again.`);
     }
   }
 
@@ -558,7 +558,7 @@ function settingsRefused(e: unknown): Error {
   }
   return e instanceof OwApiError && e.status === 401
     ? e
-    : new OnlineSaid(`The world is online, but OnlyWorlds would not take its settings (${e instanceof Error ? e.message : String(e)}). Your phone copy is kept; try again.`);
+    : new OnlineSaid(`The world is online, but OnlyWorlds would not take its settings (${whyNot(e)}). Your phone copy is kept; try again.`);
 }
 
 /**
@@ -692,4 +692,10 @@ async function finishOld(
   }
   await sendSettings(client, rec);
   return readBackAndFinish(rec, pending.serverId, pending.key, undefined, elements, ownKeys, client, pin, onStep, {});
+}
+
+/** A failure's own words inside a Put it online sentence; the phone's store refusing a write said as one. */
+export function whyNot(e: unknown): string {
+  if (e instanceof db.StoreRefused) return e.full ? "this phone's storage is full: free some space first" : "this phone's storage refused the write";
+  return e instanceof Error ? e.message : String(e);
 }

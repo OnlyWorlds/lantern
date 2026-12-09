@@ -149,18 +149,38 @@ export interface OutboxRow {
   createdAt: string;
 }
 
+/**
+ * The store refused a write, so nothing of that transaction was kept: `full` when the browser says the
+ * phone's storage is full (QuotaExceededError), otherwise the browser aborted it for a reason of its
+ * own. Its words are the caller's to choose (`errorText` and `storeWords` in ui.ts), never the browser's
+ * "transaction aborted". A read's failure stays the browser's own error.
+ */
+export class StoreRefused extends Error {
+  readonly full: boolean;
+  readonly from: unknown;
+  constructor(from: unknown) {
+    const name = (from as { name?: unknown } | null)?.name;
+    const said = from instanceof Error || from instanceof DOMException ? from.message : '';
+    super(said || 'transaction aborted');
+    this.name = 'StoreRefused';
+    this.full = typeof name === 'string' && /quota/i.test(name);
+    this.from = from;
+  }
+}
+
 function req<T>(r: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     r.onsuccess = () => resolve(r.result);
-    r.onerror = () => reject(r.error);
+    r.onerror = () => reject(r.transaction?.mode === 'readwrite' ? new StoreRefused(r.error) : r.error);
   });
 }
 
+/** A write transaction's end (every caller writes). */
 function done(t: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     t.oncomplete = () => resolve();
-    t.onerror = () => reject(t.error);
-    t.onabort = () => reject(t.error ?? new Error('transaction aborted'));
+    t.onerror = () => reject(new StoreRefused(t.error));
+    t.onabort = () => reject(new StoreRefused(t.error));
   });
 }
 
