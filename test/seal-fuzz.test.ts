@@ -90,6 +90,9 @@ const EXPECTED: Record<string, string[]> = {
   'delete-behind-a-waiting-edit': [],
   'pair-type-already-there-then-target-behind': [],
   'pair-type-already-there-then-target-saved': [],
+  // The old sheet's text meets the owner's as a card, never written over it.
+  'host-row-takes-older-sheet': [],
+  'host-row-folds-older-sheet': [],
 };
 
 /**

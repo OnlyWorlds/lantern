@@ -97,6 +97,9 @@ export const seqOf = (r: OutboxRow): number => r.seq ?? Number.MAX_SAFE_INTEGER;
  */
 const drawnSeqOf = (r: OutboxRow): number => r.drawnSeq ?? Number(r.base?.change_seq ?? 0);
 
+/** The same, a base taken late (at the send) or none counting as the newest copy. */
+const drawnOrLate = (r: OutboxRow): number => (r.lateBase || !r.base ? Number.POSITIVE_INFINITY : drawnSeqOf(r));
+
 /** A row's base replaced whole by one copy: its If-Match stamp and its drawn stamp are that copy's. */
 function rebase(row: OutboxRow, el: OwElement): void {
   row.base = el;
@@ -1170,15 +1173,19 @@ export class WorldSession {
       // On every edit of the element, whatever its seal: a field that a row after the host-refused row
       // will hold (a later row holds it, or this edit sends it past the host row) is struck from the
       // host row, since that later row overwrites it anyway, so a fixed refusal always goes. The host
-      // row then takes only the edit's fields no later row holds, and only when its seal is the edit's.
-      // A host row the strike leaves empty goes; one the strike or the edit changed is sent again.
+      // row then takes only the edit's fields no later row holds, and only when its seal is the edit's;
+      // a field it does not hold itself only when the copy its base was drawn from is no newer than the
+      // edit's (or a change made elsewhere in between would go out unseen on its base): any other field
+      // is a row of its own behind it. A host row the strike leaves empty goes; one the strike or the
+      // edit changed is sent again.
       const host = hostAny;
       const later = this.outbox.filter((r) => r.id === id && r !== host && seqOf(r) > seqOf(host));
       const heldLater = new Set(later.flatMap((r) => [...Object.keys(r.values), ...(r.photo ? ['image_url'] : [])]));
       const mine: Record<string, unknown> = {};
       rest = {};
-      for (const [f, v] of Object.entries(values)) (hostRow && !heldLater.has(f) ? mine : rest)[f] = v;
-      const minePhoto = photo && hostRow && !heldLater.has('image_url') ? photo : undefined;
+      const takes = (f: string) => !heldLater.has(f) && (rowHolds(host, f) || !baseAtOpen || drawnOrLate(host) <= Number(baseAtOpen.change_seq ?? 0));
+      for (const [f, v] of Object.entries(values)) (hostRow && takes(f) ? mine : rest)[f] = v;
+      const minePhoto = photo && hostRow && takes('image_url') ? photo : undefined;
       restPhoto = photo && !minePhoto ? photo : undefined;
       const past = new Set([...heldLater, ...Object.keys(rest), ...(restPhoto ? ['image_url'] : [])]);
       let changed = false;
@@ -1808,6 +1815,9 @@ export class WorldSession {
       if (r.op !== 'patch' || r.state !== 'waiting') continue;
       // An edit made on another copy keeps its own seal, and every row after it keeps its place.
       if (sealText(r.seal) !== sealText(row.seal)) break;
+      // So does one drawn from an older copy than the row's base: folded in, it would go out on that newer
+      // base, over a change made elsewhere that its sheet never showed.
+      if (!r.lateBase && r.base && drawnSeqOf(r) < drawnOrLate(row)) break;
       if (r.photo || 'image_url' in r.values) {
         for (const p of after) if (seqOf(p) < seqOf(r) && isLonePicture(p) && !taken.includes(p)) taken.push(p);
       }

@@ -903,6 +903,26 @@ export const CASES: Record<string, Omit<Seq, 'seed'> & { seed?: number }> = {
       { k: 'save', el: 'P1', f: 'element_id', set: 'L1' }, { k: 'resolve', el: 'P1', how: 'theirs' },
     ],
   },
+  // A co-builder (no seal): a description sheet held open across the owner's description, a name edit
+  // the web host refuses on the newer copy, then the old sheet saved and the name fixed. The old sheet's
+  // text must not go out on the refused row's newer base.
+  'host-row-takes-older-sheet': {
+    hidden: [],
+    steps: [
+      { k: 'promote' }, { k: 'poll' }, { k: 'open', el: 'E1', f: 'description' }, { k: 'owner', el: 'E1', f: 'description' }, { k: 'poll' },
+      { k: 'edit', el: 'E1', f: 'name', bad: true }, { k: 'save', el: 'E1', f: 'description' }, { k: 'edit', el: 'E1', f: 'name' },
+    ],
+  },
+  // The same, the old sheet saved while the name row still waits (a row of its own), then the refusal
+  // and the fix: the fold must not take that row onto the refused row's newer base.
+  'host-row-folds-older-sheet': {
+    hidden: [],
+    steps: [
+      { k: 'promote' }, { k: 'poll' }, { k: 'open', el: 'E1', f: 'description' }, { k: 'owner', el: 'E1', f: 'description' }, { k: 'poll' },
+      { k: 'pinOff' }, { k: 'edit', el: 'E1', f: 'name', bad: true }, { k: 'save', el: 'E1', f: 'description' }, { k: 'pinOn' },
+      { k: 'edit', el: 'E1', f: 'name' },
+    ],
+  },
   // A Pin deleted while an edit of it waits: the edit is let go, the delete lands.
   'delete-behind-a-waiting-edit': {
     hidden: [],
