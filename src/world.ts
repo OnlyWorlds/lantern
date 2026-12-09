@@ -46,7 +46,7 @@ export const NOT_AUTHOR_REFUSAL = 'You can change only what you made in this wor
 /** keel's not_author on a delete: a member below co-builder deletes only what it made (a Character it plays included). */
 export const NOT_AUTHOR_DELETE_REFUSAL = 'You can delete only what you made in this world.';
 /** Said after a refused delete's reason when the changes it had let go are back. */
-export const KEPT_AFTER_REFUSED_DELETE = 'Your changes to it are kept and sent.';
+export const KEPT_AFTER_REFUSED_DELETE = 'Your changes to it are kept.';
 
 /**
  * keel's own words for a refusal of one change. A route it points a program at (keeper_only's "propose

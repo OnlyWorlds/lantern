@@ -94,6 +94,9 @@ const EXPECTED: Record<string, string[]> = {
   'host-row-takes-older-sheet': [],
   'host-row-folds-older-sheet': [],
   'refused-delete-keeps-waiting-edits': [],
+  // The edit comes back and keel refuses it in turn: refused on the phone, never lost (D).
+  'refused-delete-of-what-it-may-not-change': [],
+  'co-builder-delete-of-a-played-character': [],
 };
 
 /**

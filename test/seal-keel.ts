@@ -16,6 +16,9 @@ export type El = Record<string, unknown> & { id: string; type: string; change_se
 /** How many left-out ids one seal names (keel's `SEAL_HOLDS`). */
 export const SEAL_HOLDS = 8;
 
+/** keel's not_author sentence (service.NOT_AUTHOR_MESSAGE). */
+const NOT_AUTHOR_MESSAGE = 'You can change only the elements you created in this world.';
+
 /** FNV-1a, for the fake's pick of the ids a seal names past SEAL_HOLDS. */
 function hash(s: string): number {
   let h = 0x811c9dc5;
@@ -104,6 +107,8 @@ export class SealKeel {
   deletes = 0;
   /** Elements the phone's own creates made (a member below co-builder may delete those). */
   madeByPhone = new Set<string>();
+  /** The Character the phone's member plays, the owner having granted it may change it (may_change_character). */
+  played = new Set<string>();
   /** Elements whose delete keel refused (D reads them). */
   refusedDeletes = new Set<string>();
   /** The PATCH bodies the phone sent, as they reached keel. */
@@ -530,6 +535,14 @@ export class SealKeel {
     if (method === 'PATCH') {
       const el = this.els.get(id);
       if (!el || !this.sees(id)) return this.err(404, 'not_found');
+      // keel's write rule (service._check_author, deleting=False), before If-Match: a member below
+      // co-builder changes only what it made, or the Character it plays when the owner granted it.
+      if (this.role !== 'co_builder' && !this.madeByPhone.has(id) && !this.played.has(id)) {
+        this.note(`  keel: PATCH ${id} 403 not_author`);
+        // Refused by keel, never lost by the phone (D).
+        for (const [g, v] of Object.entries(body)) if (g !== 'left_out_seal') this.choose(id, g, v);
+        return this.json(403, { error: { code: 'not_author', type: 'permission_denied', message: NOT_AUTHOR_MESSAGE, param: null } });
+      }
       const ifMatch = headers.get('If-Match');
       if (ifMatch !== null && Number(ifMatch.replace(/"/g, '')) !== el.change_seq) {
         this.note(`  keel: PATCH ${id} 412 (If-Match ${ifMatch}, stamp ${el.change_seq})`);
@@ -570,17 +583,23 @@ export class SealKeel {
       // is there, an id hidden from the writer read as a missing one; If-Match as on a PATCH; a tombstone
       // in the feed, and the id scrubbed from every element that links to it, each with a stamp of its
       // own. keel's write rule with deleting=True (service._check_author): a member below co-builder
-      // deletes only what it made, a Character it plays included (403 not_author, after the hidden
-      // check and before If-Match). The same rule on a PATCH is not modelled.
+      // deletes only what it made, never the Character it plays (403 not_author, after the hidden check
+      // and before If-Match); and nobody deletes a Character someone plays (_check_not_played, 422
+      // character_played, after If-Match).
       const el = this.els.get(id);
       if (!el || !this.sees(id)) return new Response(null, { status: 204 });
       if (this.role !== 'co_builder' && !this.madeByPhone.has(id)) {
         this.refusedDeletes.add(id);
         this.note(`  keel: DELETE ${id} 403 not_author`);
-        return this.json(403, { error: { code: 'not_author', type: 'permission_denied', message: 'You can change only the elements you created in this world.', param: null } });
+        return this.json(403, { error: { code: 'not_author', type: 'permission_denied', message: NOT_AUTHOR_MESSAGE, param: null } });
       }
       const ifMatch = headers.get('If-Match');
       if (ifMatch !== null && Number(ifMatch.replace(/"/g, '')) !== el.change_seq) return this.err(412, 'precondition_failed', { current: this.served(el) });
+      if (this.played.has(id)) {
+        this.refusedDeletes.add(id);
+        this.note(`  keel: DELETE ${id} 422 character_played`);
+        return this.json(422, { error: { code: 'character_played', type: 'invalid_request', message: "This Character is a member's on the roster: re-point or remove that member first, then delete.", param: 'id' } });
+      }
       this.els.delete(id);
       this.deletes++;
       this.tombs.set(id, { type: el.type, change_seq: ++this.seq });

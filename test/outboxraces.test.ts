@@ -59,11 +59,17 @@ function hold(when: (a: unknown[]) => boolean, opts: { after?: boolean; fail?: b
 }
 
 let n = 0;
-async function world() {
+/**
+ * The owner's world, the phone's member a contributor. By keel's write rule the member made E1 (it may
+ * change and delete it); `plays`: E1 is the Character it plays, the owner granting it may change it (it
+ * may change it, never delete it).
+ */
+async function world(opts: { plays?: boolean } = {}) {
   const keel = new SealKeel();
   globalThis.fetch = keel.fetch as typeof fetch;
   for (const [id, type] of Object.entries({ A1: 'ability', A2: 'ability', T1: 'trait', T2: 'trait' })) keel.ownerPut({ id, type, name: id });
   keel.ownerPut({ id: 'E1', type: 'character', name: 'E1', description: 'd0', abilities: ['A1'], traits: ['T1'] });
+  (opts.plays ? keel.played : keel.madeByPhone).add('E1');
   const id = `races-${++n}`;
   await db.putWorldRecord({ id, name: 'Fake world', kind: 'online', apiKey: 'ow_w_' + 'a'.repeat(40), keyKind: 'write', addedAt: '' } as never);
   forgetSession(id);
@@ -222,7 +228,7 @@ describe('A delete keel refuses (a member deletes only what it made)', () => {
   const sentTo = (keel: InstanceType<typeof SealKeel>) => keel.sent.filter((x) => x.id === 'E1').map((x) => Object.keys(x.body).filter((k) => k !== 'left_out_seal').join('+'));
 
   it('puts back every edit it let go, in its place ahead of the delete, on the screen, each sent once', async () => {
-    const { s, id, keel } = await world();
+    const { s, id, keel } = await world({ plays: true });
     keel.offline = true;
     await s.edit('E1', { traits: ['T1', 'T2'] }, s.serverCopy('E1'), s.writeSeal('E1', 'traits'));
     await s.edit('E1', { description: 'mine' }, s.serverCopy('E1'), 'another-copy');
@@ -242,7 +248,7 @@ describe('A delete keel refuses (a member deletes only what it made)', () => {
     expect(shape(s.outbox)).toEqual([['delete', '']]);
     expect(del.state).toBe('refused');
     expect(del.seq).toBe(before[0]);
-    expect(del.error).toBe('You can delete only what you made in this world. Your changes to it are kept and sent.');
+    expect(del.error).toBe('You can delete only what you made in this world. Your changes to it are kept.');
     expect(s.get('E1')?.description).toBe('mine');
     // Let it go: the delete goes, the element and its changes stay.
     await s.drop(del);
@@ -252,7 +258,7 @@ describe('A delete keel refuses (a member deletes only what it made)', () => {
   });
 
   it('keeps them across a reload while the delete waits, and puts them back in order when it is refused', async () => {
-    const { s, id, keel } = await world();
+    const { s, id, keel } = await world({ plays: true });
     keel.offline = true;
     await s.edit('E1', { traits: ['T1', 'T2'] }, s.serverCopy('E1'), s.writeSeal('E1', 'traits'));
     await s.edit('E1', { description: 'mine' }, s.serverCopy('E1'), 'another-copy');
@@ -284,7 +290,7 @@ describe('A delete keel refuses (a member deletes only what it made)', () => {
   });
 
   it('puts them back with what a landing laid over them meanwhile', async () => {
-    const { s, keel } = await world();
+    const { s, keel } = await world({ plays: true });
     let releaseX!: () => void;
     const heldX = new Promise<void>((r) => (releaseX = r));
     let xIn!: () => void;
@@ -313,7 +319,7 @@ describe('A delete keel refuses (a member deletes only what it made)', () => {
   });
 
   it('a second Delete while the first is being written queues nothing more', async () => {
-    const { s, id, keel } = await world();
+    const { s, id, keel } = await world({ plays: true });
     keel.offline = true;
     const g = hold(() => true, { after: true });
     const p = s.remove('E1');
@@ -327,7 +333,7 @@ describe('A delete keel refuses (a member deletes only what it made)', () => {
 
 describe('A refused delete whose put-back the store refused', () => {
   it('still holds the edits, and puts them back at the next load or on Let it go', async () => {
-    const { s, id, keel } = await world();
+    const { s, id, keel } = await world({ plays: true });
     keel.offline = true;
     await s.edit('E1', { traits: ['T1', 'T2'] }, s.serverCopy('E1'), s.writeSeal('E1', 'traits'));
     await s.remove('E1');
@@ -347,7 +353,7 @@ describe('A refused delete whose put-back the store refused', () => {
   });
 
   it('Let it go puts them back too', async () => {
-    const { s, id, keel } = await world();
+    const { s, id, keel } = await world({ plays: true });
     keel.offline = true;
     await s.edit('E1', { traits: ['T1', 'T2'] }, s.serverCopy('E1'), s.writeSeal('E1', 'traits'));
     await s.remove('E1');
@@ -378,7 +384,7 @@ describe('An edit of an element whose delete keel refused', () => {
 
   for (const redraw of [true, false]) {
     it(`never takes the edits the delete still holds (its put-back write failed${redraw ? ', a poll redrew' : ''})`, async () => {
-      const { s, id, keel } = await world();
+      const { s, id, keel } = await world({ plays: true });
       await twoEditsThenDelete(s, keel);
       const g = hold(putBackWrite, { fail: true });
       keel.offline = false;
@@ -399,7 +405,7 @@ describe('An edit of an element whose delete keel refused', () => {
   }
 
   it('saved while the refusal is being written: the edits come back once, and no refused row comes back after a reload', async () => {
-    const { s, id, keel } = await world();
+    const { s, id, keel } = await world({ plays: true });
     await twoEditsThenDelete(s, keel);
     const g = hold((a) => a[0] === 'putOutboxRow' && (a[2] as Row).op === 'delete' && (a[2] as Row).state === 'refused');
     keel.offline = false;

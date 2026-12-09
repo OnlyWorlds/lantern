@@ -42,9 +42,18 @@ const FIELD_TARGET: Record<string, string> = { abilities: 'ability', traits: 'tr
 const LINKS = new Set(['abilities', 'traits', 'location', 'element_id']);
 const MULTIS = new Set(['abilities', 'traits']);
 
-function seedWorld(keel: SealKeel, extra: boolean): void {
+/**
+ * The owner's world. The phone's member plays E1 (the owner granted it may change it: it may never
+ * delete it) and made E2 and P1 (it may change and delete them), as keel's write rule reads them. E3, an
+ * element of the owner's it may neither change nor delete, only where a fixed case asks for it.
+ */
+function seedWorld(keel: SealKeel, extra: boolean, stranger: boolean): void {
   for (const [id, type] of Object.entries(TARGETS)) keel.ownerPut({ id, type, name: id });
   if (extra) for (const [id, type] of Object.entries(EXTRA)) keel.ownerPut({ id, type, name: id });
+  keel.played.add('E1');
+  keel.madeByPhone.add('E2');
+  keel.madeByPhone.add('P1');
+  if (stranger) keel.ownerPut({ id: 'E3', type: 'character', name: 'E3', description: 'f0', abilities: [], traits: [], location: null });
   keel.ownerPut({ id: 'E1', type: 'character', name: 'E1', description: 'd0', abilities: ['A1', 'A2'], traits: ['T1'], location: 'L1' });
   keel.ownerPut({ id: 'E2', type: 'character', name: 'E2', description: 'e0', abilities: ['A3'], traits: ['T2', 'T3'], location: 'L3' });
   keel.ownerPut({ id: 'P1', type: 'pin', name: 'P1', element_type: 'location', element_id: 'L2', map: null });
@@ -70,6 +79,8 @@ export interface Seq {
   steps: Step[];
   /** Seed the extra abilities (a fixed case past SEAL_HOLDS). */
   extra?: boolean;
+  /** Seed E3, which the phone's member may neither change nor delete. */
+  stranger?: boolean;
   /** The shapes `genSeq` put into the random steps (`teach`), by name. */
   taught?: string[];
 }
@@ -306,7 +317,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
   const keel = new SealKeel();
   keel.trace = trace;
   globalThis.fetch = (plant === 'noseal' ? withoutSeal(keel.fetch as typeof fetch) : keel.fetch) as typeof fetch;
-  seedWorld(keel, !!seq.extra);
+  seedWorld(keel, !!seq.extra, !!seq.stranger);
   for (const t of seq.hidden) keel.hidden.add(t);
   const log = keel.log;
   const id = `fz-${++worldN}`;
@@ -968,6 +979,18 @@ export const CASES: Record<string, Omit<Seq, 'seed'> & { seed?: number }> = {
   'refused-delete-keeps-waiting-edits': {
     hidden: [],
     steps: [{ k: 'pinOff' }, { k: 'edit', el: 'E1', f: 'traits', add: 'T2' }, { k: 'edit', el: 'E1', f: 'description' }, { k: 'remove', el: 'E1' }, { k: 'pinOn' }],
+  },
+  // A Delete of an element the member may neither change nor delete, an edit of it waiting: keel refuses
+  // the delete, the edit comes back, and keel refuses it too (it stays on the phone, refused).
+  'refused-delete-of-what-it-may-not-change': {
+    stranger: true,
+    hidden: [],
+    steps: [{ k: 'pinOff' }, { k: 'edit', el: 'E3', f: 'description' }, { k: 'remove', el: 'E3' }, { k: 'pinOn' }],
+  },
+  // A co-builder's Delete of the Character the member plays: keel refuses it (played), the edits come back.
+  'co-builder-delete-of-a-played-character': {
+    hidden: [],
+    steps: [{ k: 'promote' }, { k: 'poll' }, { k: 'pinOff' }, { k: 'edit', el: 'E1', f: 'description' }, { k: 'remove', el: 'E1' }, { k: 'pinOn' }],
   },
   // A Pin deleted while an edit of it waits, by a co-builder: the edit is let go, the delete lands.
   'delete-behind-a-waiting-edit': {
