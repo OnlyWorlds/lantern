@@ -119,7 +119,8 @@ export interface OutboxRow {
   drawnSeq?: number;
   /**
    * A delete: the element's edits it let go, kept whole (each with its key) until keel answers. A delete
-   * keel refuses puts them back where they stood; one that lands takes them with it.
+   * keel refuses puts them back where they stood; one that lands takes them with it. A sort plan's write
+   * held with the delete comes last, with no key until it is put back.
    */
   letGo?: OutboxRow[];
   /** The edit follows an unsettled row for the same element: its base is taken when it is sent. */

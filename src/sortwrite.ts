@@ -33,27 +33,35 @@ export function planProgress(plan: Write[], notes: string[], step: number): { do
   return { done, total: last.size + notes.length };
 }
 
-/** Runs `k` from its step to the end, calling `save` after each step. Returns how many planned elements were found gone. */
-export async function runWrites(s: WorldSession, k: WriteRun, save: () => void): Promise<{ gone: number }> {
+/**
+ * Runs `k` from its step to the end, calling `save` after each step. Returns how many planned elements
+ * were found gone, and how many wait with a delete of them the person made (sent if keel refuses it).
+ */
+export async function runWrites(s: WorldSession, k: WriteRun, save: () => void): Promise<{ gone: number; held: number }> {
   const steps = k.plan.length + k.notes.length;
   const goneIds = new Set<string>();
+  const heldIds = new Set<string>();
   while ((k.step ?? 0) < steps) {
     const i = k.step ?? 0;
     if (i < k.plan.length) {
       const w = k.plan[i];
       if (w.op === 'create') await s.create(w.type, w.values, undefined, w.id && w.idempotencyKey ? { id: w.id, idempotencyKey: w.idempotencyKey } : undefined);
-      // Removed elsewhere since the plan was fixed: nothing left to add to; the rest goes on.
-      else if (!s.get(w.id)) goneIds.add(w.id);
-      // Judged against keel's copy when the plan was fixed, so a change made since is a conflict.
-      // The seal read as the plan was fixed; a plan an older build kept has none, and sends none.
-      else await s.edit(w.id, w.values, w.base ?? s.serverCopy(w.id), sealText(w.seal));
+      else {
+        // Judged against keel's copy when the plan was fixed, so a change made since is a conflict.
+        // The seal read as the plan was fixed; a plan an older build kept has none, and sends none.
+        // Removed elsewhere since the plan was fixed: nothing left to add to; the rest goes on. Taken
+        // off the screen by a delete still to be answered: the write waits with it.
+        const r = await s.editOrHold(w.id, w.values, w.base ?? s.serverCopy(w.id), sealText(w.seal));
+        if (r === 'gone') goneIds.add(w.id);
+        else if (r === 'held') heldIds.add(w.id);
+      }
     } else {
       // The notes are filed, not deleted: every written row points at its note.
       const id = k.notes[i - k.plan.length];
-      if (s.get(id)) await s.edit(id, { supertype: SORTED }, s.serverCopy(id), s.writeSeal(id, 'supertype'));
+      await s.editOrHold(id, { supertype: SORTED }, s.serverCopy(id), s.writeSeal(id, 'supertype'));
     }
     k.step = i + 1;
     save();
   }
-  return { gone: goneIds.size };
+  return { gone: [...goneIds].filter((id) => !heldIds.has(id)).length, held: heldIds.size };
 }

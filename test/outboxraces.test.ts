@@ -46,6 +46,8 @@ const { SealKeel } = await import('./seal-keel');
 const { openWorld, forgetSession } = await import('../src/world');
 const { setPin } = await import('../src/pin');
 const db = await import('../src/db');
+const { planWrites } = await import('../src/sortplan');
+const { fixPlan, runWrites } = await import('../src/sortwrite');
 type Row = import('../src/db').OutboxRow;
 
 /** Holds the next outbox write whose call (its function's name first) `when` matches. */
@@ -561,5 +563,114 @@ describe('Edits of an element while its refused delete puts back the edits it he
     // keel refuses this delete too: each edit is sent once.
     await reloadAndSend(id, keel);
     expect(sentE1(keel)).toEqual(['traits', 'description']);
+  });
+});
+
+describe('A sort plan over an element a waiting delete took off the screen', () => {
+  const sentE1 = (keel: InstanceType<typeof SealKeel>) => keel.sent.filter((x) => x.id === 'E1').map((x) => Object.keys(x.body).filter((k) => k !== 'left_out_seal').join('+'));
+  /** A traits edit waiting, a plan fixed that adds to E1's description, then Delete pressed: the run. */
+  const planThenDelete = async (opts: { plays?: boolean }) => {
+    const w = await world(opts);
+    const { s, keel } = w;
+    keel.offline = true;
+    await s.edit('E1', { traits: ['T1', 'T2'] }, s.serverCopy('E1'), s.writeSeal('E1', 'traits'));
+    const row = { kind: 'add_to' as const, source_line: 'x', target: { id: 'E1', type: 'character', name: 'E1' }, field: 'description', op: 'append' as const, value: 'More.' };
+    const p = planWrites([{ key: '0', row }], (id) => s.get(id), new Set(['E1']), { base: (id) => s.serverCopy(id), seal: (id, f) => s.writeSeal(id, f) });
+    expect(p.skipped).toEqual([]);
+    await s.remove('E1');
+    // No PIN: nothing tries to send, so the store holds only what the run itself wrote.
+    setPin(s.rec, undefined);
+    const ran = await runWrites(s, { plan: fixPlan(p.writes), notes: [] }, () => {});
+    return { ...w, ran };
+  };
+
+  it('keeps its change with the held edits: put back with them and sent when keel refuses the delete', async () => {
+    const { s, id, keel, ran } = await planThenDelete({ plays: true });
+    // Waiting with the delete, never counted as removed elsewhere.
+    expect(ran).toEqual({ gone: 0, held: 1 });
+    expect(shape(s.outbox)).toEqual([['delete', '']]);
+    expect(s.get('E1')).toBeUndefined();
+    // In the store with the delete, so a reload keeps it.
+    const stored = await db.outboxRows(id);
+    expect(stored[0].letGo?.map((r) => Object.keys(r.values).join('+'))).toEqual(['traits', 'description']);
+    forgetSession(id);
+    const again = await openWorld(id);
+    expect(again.outbox[0].letGo?.map((r) => Object.keys(r.values).join('+'))).toEqual(['traits', 'description']);
+    setPin(again.rec, keel.pin);
+    keel.offline = false;
+    await again.flush();
+    await again.flush();
+    // Refused: both come back ahead of the delete, each sent once, the plan's change landed.
+    expect(sentE1(keel)).toEqual(['traits', 'description']);
+    expect(keel.els.get('E1')).toMatchObject({ traits: ['T1', 'T2'], description: 'd0\n\nMore.' });
+    expect(shape(again.outbox)).toEqual([['delete', '']]);
+    expect(again.outbox[0].state).toBe('refused');
+    const third = (forgetSession(id), await openWorld(id));
+    expect(shape(third.outbox)).toEqual([['delete', '']]);
+  });
+
+  it('goes with the held edits when the delete lands', async () => {
+    const { id, keel, ran } = await planThenDelete({});
+    expect(ran).toEqual({ gone: 0, held: 1 });
+    forgetSession(id);
+    const again = await openWorld(id);
+    setPin(again.rec, keel.pin);
+    keel.offline = false;
+    await again.flush();
+    await again.flush();
+    expect(keel.els.has('E1')).toBe(false);
+    expect(sentE1(keel)).toEqual([]);
+    expect(again.outbox).toEqual([]);
+    expect(await db.outboxRows(id)).toEqual([]);
+  });
+
+  it('waits for a delete still being written to the store, then is held with it', async () => {
+    const { s, keel } = await world({ plays: true });
+    keel.offline = true;
+    const row = { kind: 'add_to' as const, source_line: 'x', target: { id: 'E1', type: 'character', name: 'E1' }, field: 'description', op: 'append' as const, value: 'More.' };
+    const p = planWrites([{ key: '0', row }], (id) => s.get(id), new Set(['E1']), { base: (id) => s.serverCopy(id), seal: (id, f) => s.writeSeal(id, f) });
+    const g = hold((a) => a[0] === 'putOutboxRowsFolding');
+    const removed = s.remove('E1');
+    await g.inside;
+    const ran = runWrites(s, { plan: fixPlan(p.writes), notes: [] }, () => {});
+    g.release();
+    await removed;
+    expect(await ran).toEqual({ gone: 0, held: 1 });
+    keel.offline = false;
+    await s.flush();
+    await s.flush();
+    expect(keel.els.get('E1')!.description).toBe('d0\n\nMore.');
+  });
+
+  it('waits while keel answers the delete, then does as the answer says', async () => {
+    const { s, keel } = await world({ plays: true });
+    const row = { kind: 'add_to' as const, source_line: 'x', target: { id: 'E1', type: 'character', name: 'E1' }, field: 'description', op: 'append' as const, value: 'More.' };
+    const p = planWrites([{ key: '0', row }], (id) => s.get(id), new Set(['E1']), { base: (id) => s.serverCopy(id), seal: (id, f) => s.writeSeal(id, f) });
+    let releaseD!: () => void;
+    const heldD = new Promise<void>((r) => (releaseD = r));
+    let dIn!: () => void;
+    const dInside = new Promise<void>((r) => (dIn = r));
+    let first = true;
+    globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      if ((init.method ?? 'GET').toUpperCase() === 'DELETE' && first) {
+        first = false;
+        dIn();
+        await heldD;
+      }
+      return keel.fetch(input, init);
+    }) as typeof fetch;
+    await s.remove('E1');
+    await dInside;
+    // Were the write held with the delete now, its store write would wait here.
+    const g = hold((a) => a[0] === 'putOutboxRowsStill');
+    const ran = runWrites(s, { plan: fixPlan(p.writes), notes: [] }, () => {});
+    releaseD();
+    await s.flush();
+    g.release();
+    // keel refused the delete: the element stands, and the plan's change is written to it.
+    expect(await ran).toEqual({ gone: 0, held: 0 });
+    await s.flush();
+    await s.flush();
+    expect(keel.els.get('E1')!.description).toBe('d0\n\nMore.');
   });
 });
