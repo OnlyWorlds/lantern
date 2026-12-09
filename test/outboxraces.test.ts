@@ -6,11 +6,14 @@ import { describe, expect, it, vi } from 'vitest';
 type Gate = { when: (a: unknown[]) => boolean; after?: boolean; fail?: boolean; entered: () => void; wait: Promise<void> };
 /** One held write at a time: the next outbox write the gate's test matches waits for its release. */
 let held: Gate | null = null;
+/** Every outbox write this test matches is refused by the store, until it is cleared (a full phone). */
+let refusing: ((a: unknown[]) => boolean) | null = null;
 
 vi.mock('../src/db', async (orig) => {
   const real = (await orig()) as Record<string, (...a: unknown[]) => Promise<unknown>>;
   const wrap = (name: string) =>
     async (...a: unknown[]) => {
+      if (refusing?.([name, ...a])) throw new Error('the store refused the write');
       const g = held;
       if (g && g.when([name, ...a])) {
         held = null;
@@ -586,5 +589,24 @@ describe('Edits of an element while its refused delete puts back the edits it he
     expect(sentE1(keel)).toEqual(['traits', 'description']);
     expect(shape(again.outbox)).toEqual([['delete', ''], ['patch', 'name']]);
     expect(again.outbox[0].state).toBe('refused');
+  });
+
+  it('a reload opens the world while the store refuses every put-back, the delete still holding them', async () => {
+    const { id, keel } = await refusedAndStillHolding();
+    refusing = putBackWrite;
+    try {
+      forgetSession(id);
+      const again = await openWorld(id);
+      const del = again.outbox.find((r) => r.op === 'delete')!;
+      expect(shape(again.outbox)).toEqual([['delete', '']]);
+      expect(del.state).toBe('refused');
+      expect(del.letGo?.length).toBe(2);
+      expect(again.get('E1')).toBeDefined();
+    } finally {
+      refusing = null;
+    }
+    // The store takes writes again: the next reload puts them back, and each is sent once.
+    await reloadAndSend(id, keel);
+    expect(sentE1(keel)).toEqual(['traits', 'description']);
   });
 });

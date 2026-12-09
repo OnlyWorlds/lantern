@@ -301,7 +301,10 @@ export class WorldSession {
       }
     }
     // A delete keel refused whose edits were not yet put back (the app closed between the two writes).
-    for (const r of [...s.outbox]) if (r.op === 'delete' && r.state === 'refused') await s.putBack(r);
+    // A store that refuses that write (a full phone) never keeps the world shut: the delete keeps holding
+    // them, refused and on the screen, and the next put-back (a reload, Try again, Let it go, an edit)
+    // tries again.
+    for (const r of [...s.outbox]) if (r.op === 'delete' && r.state === 'refused') await s.putBack(r).catch(() => undefined);
     s.rebuild();
     return s;
   }
