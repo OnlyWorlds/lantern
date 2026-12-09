@@ -364,3 +364,89 @@ describe('A refused delete whose put-back the store refused', () => {
     expect(shape(await db.outboxRows(id))).toEqual([['patch', 'traits']]);
   });
 });
+
+describe('An edit of an element whose delete keel refused', () => {
+  const sentE1 = (keel: InstanceType<typeof SealKeel>) => keel.sent.filter((x) => x.id === 'E1').map((x) => Object.keys(x.body).filter((k) => k !== 'left_out_seal').join('+'));
+  const twoEditsThenDelete = async (s: Awaited<ReturnType<typeof world>>['s'], keel: InstanceType<typeof SealKeel>) => {
+    keel.offline = true;
+    await s.edit('E1', { traits: ['T1', 'T2'] }, s.serverCopy('E1'), s.writeSeal('E1', 'traits'));
+    await s.edit('E1', { description: 'mine' }, s.serverCopy('E1'), 'another-copy');
+    await s.remove('E1');
+    await s.flush();
+  };
+  const putBackWrite = (a: unknown[]) => a[0] === 'putOutboxRowsFolding' && Array.isArray(a[2]) && (a[2] as Row[]).some((r) => r.op === 'delete' && r.state === 'refused');
+
+  for (const redraw of [true, false]) {
+    it(`never takes the edits the delete still holds (its put-back write failed${redraw ? ', a poll redrew' : ''})`, async () => {
+      const { s, id, keel } = await world();
+      await twoEditsThenDelete(s, keel);
+      const g = hold(putBackWrite, { fail: true });
+      keel.offline = false;
+      const fl = s.flush().catch(() => undefined);
+      await g.inside;
+      g.release();
+      await fl;
+      if (redraw) await s.pull(true);
+      // The refused delete still holds both; the element is on the screen again, as at keel.
+      expect(s.get('E1')).toBeDefined();
+      await s.edit('E1', { name: 'renamed' }, s.serverCopy('E1'), s.writeSeal('E1', 'name'));
+      await s.flush();
+      await s.flush();
+      expect(sentE1(keel)).toEqual(['traits', 'description', 'name']);
+      expect(keel.els.get('E1')).toMatchObject({ description: 'mine', traits: ['T1', 'T2'], name: 'renamed' });
+      expect(await db.outboxRows(id)).toEqual([]);
+    });
+  }
+
+  it('saved while the refusal is being written: the edits come back once, and no refused row comes back after a reload', async () => {
+    const { s, id, keel } = await world();
+    await twoEditsThenDelete(s, keel);
+    const g = hold((a) => a[0] === 'putOutboxRow' && (a[2] as Row).op === 'delete' && (a[2] as Row).state === 'refused');
+    keel.offline = false;
+    const f = s.flush();
+    await g.inside;
+    const e = s.edit('E1', { name: 'renamed' }, s.serverCopy('E1'), s.writeSeal('E1', 'name'));
+    g.release();
+    await f;
+    await e;
+    await s.flush();
+    await s.flush();
+    expect(sentE1(keel)).toEqual(['traits', 'description', 'name']);
+    expect(s.outbox).toEqual([]);
+    forgetSession(id);
+    const again = await openWorld(id);
+    expect(again.outbox).toEqual([]);
+  });
+});
+
+describe('An edit of an element a waiting delete took off the screen', () => {
+  it('is refused before it changes anything: a refused change of the element stays', async () => {
+    const { s, keel } = await world();
+    // X is held at keel, then refused (403); the delete pressed meanwhile cannot reach keel.
+    let releaseX!: () => void;
+    const heldX = new Promise<void>((r) => (releaseX = r));
+    let xIn!: () => void;
+    const xInside = new Promise<void>((r) => (xIn = r));
+    let first = true;
+    globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      const method = (init.method ?? 'GET').toUpperCase();
+      if (method === 'PATCH' && first) {
+        first = false;
+        xIn();
+        await heldX;
+        return new Response(JSON.stringify({ error: { code: 'keeper_only', type: 'permission_denied', message: 'Only a keeper may change this.', param: null } }), { status: 403, headers: { 'content-type': 'application/json' } });
+      }
+      if (method === 'DELETE') throw new TypeError('Failed to fetch');
+      return keel.fetch(input, init);
+    }) as typeof fetch;
+    await s.edit('E1', { description: 'x' }, s.serverCopy('E1'), s.writeSeal('E1', 'description'));
+    await xInside;
+    await s.remove('E1');
+    releaseX();
+    await s.flush();
+    expect(shape(s.outbox)).toEqual([['patch', 'description'], ['delete', '']]);
+    expect(s.outbox[0].state).toBe('refused');
+    await expect(s.edit('E1', { name: 'renamed' }, s.serverCopy('E1'), s.writeSeal('E1', 'name'))).rejects.toThrow('That element is not on this phone.');
+    expect(shape(s.outbox)).toEqual([['patch', 'description'], ['delete', '']]);
+  });
+});

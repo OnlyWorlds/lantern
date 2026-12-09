@@ -1155,6 +1155,11 @@ export class WorldSession {
       this.emit();
       return false;
     }
+    // A delete keel refused that still holds the edits it let go (its put-back write failed, or is still
+    // to come): they come back first, so this edit never takes their place. Then an element not on the
+    // screen (a delete waiting) takes no edit: refused before anything changes, in memory or the store.
+    for (const d of this.outbox.filter((r) => r.id === id && r.op === 'delete' && r.state === 'refused' && !!r.letGo?.length)) await this.putBack(d);
+    if (!this.view.get(id)) throw new Error('That element is not on this phone.');
     // The element's row the web host refused, wherever it sits: this edit merges into it and sends it
     // again, with any edits queued behind it folded in first (all in memory before any await, so an
     // edit saved meanwhile meets one consistent outbox). The edit joins a row only when the row holds
@@ -1177,7 +1182,7 @@ export class WorldSession {
     // refused is not on the screen, and a picture refused on its own keeps its own Try again.)
     const replaced = hostRow
       ? []
-      : this.outbox.filter((r) => r.id === id && r.state === 'refused' && !r.keepsText && r.op !== 'create' && !isLonePicture(r));
+      : this.outbox.filter((r) => r.id === id && r.state === 'refused' && !r.keepsText && r.op !== 'create' && !isLonePicture(r) && !(r.op === 'delete' && r.letGo?.length));
     if (replaced.length) {
       this.outbox = this.outbox.filter((r) => !replaced.includes(r));
       taken.push(...replaced);
@@ -1488,6 +1493,9 @@ export class WorldSession {
       this.outbox = this.outbox.filter((r) => !added.includes(r));
       row.letGo = back;
       row.error = error;
+      // The element is on the screen again all the same: the delete was refused, keel holds it.
+      this.rebuild();
+      this.emit();
       throw e;
     }
     this.rebuild();
