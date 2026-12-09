@@ -34,8 +34,12 @@ export function planProgress(plan: Write[], notes: string[], step: number): { do
   return { done, total: last.size + notes.length };
 }
 
-/** A delete of the element waits in this phone's outbox: it is off the screen, not gone at keel. */
-const deleteWaits = (s: WorldSession, id: string) => s.outbox.some((r) => r.id === id && r.op === 'delete' && r.state !== 'refused');
+/**
+ * A delete of the element is in this phone's outbox and may be why it is off the screen, not gone at
+ * keel: one waiting or being sent, or one keel refused that still holds the edits it let go (its put-back
+ * under way or still to come).
+ */
+const deleteWaits = (s: WorldSession, id: string) => s.outbox.some((r) => r.id === id && r.op === 'delete' && (r.state !== 'refused' || !!r.letGo?.length));
 
 /**
  * Runs `k` from its step to the end, calling `save` after each step. Returns how many planned elements

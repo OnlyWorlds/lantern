@@ -49,6 +49,8 @@ const { SealKeel } = await import('./seal-keel');
 const { openWorld, forgetSession } = await import('../src/world');
 const { setPin } = await import('../src/pin');
 const db = await import('../src/db');
+const { planWrites } = await import('../src/sortplan');
+const { fixPlan, runWrites } = await import('../src/sortwrite');
 type Row = import('../src/db').OutboxRow;
 
 /** Holds the next outbox write whose call (its function's name first) `when` matches. */
@@ -608,5 +610,22 @@ describe('Edits of an element while its refused delete puts back the edits it he
     // The store takes writes again: the next reload puts them back, and each is sent once.
     await reloadAndSend(id, keel);
     expect(sentE1(keel)).toEqual(['traits', 'description']);
+  });
+
+  it("a sort plan run while the refusal's put-back is written counts the element as deleting, never removed elsewhere", async () => {
+    const { s, keel } = await world({ plays: true });
+    keel.offline = true;
+    await s.edit('E1', { traits: ['T1', 'T2'] }, s.serverCopy('E1'), s.writeSeal('E1', 'traits'));
+    const row = { kind: 'add_to' as const, source_line: 'x', target: { id: 'E1', type: 'character', name: 'E1' }, field: 'description', op: 'append' as const, value: 'More.' };
+    const p = planWrites([{ key: '0', row }], (x) => s.get(x), new Set(['E1']), { base: (x) => s.serverCopy(x), seal: (x, f) => s.writeSeal(x, f) });
+    await s.remove('E1');
+    const g = hold(putBackWrite);
+    keel.offline = false;
+    const fl = s.flush();
+    await g.inside;
+    const ran = await runWrites(s, { plan: fixPlan(p.writes), notes: [] }, () => {});
+    g.release();
+    await fl;
+    expect(ran).toEqual({ gone: 0, deleting: 1 });
   });
 });
