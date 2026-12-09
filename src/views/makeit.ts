@@ -10,6 +10,7 @@ import { valuesFromNote } from '../note';
 import { SORTED } from '../sortplan';
 import { TYPES, typeColor, typeLabel, typeName } from '../schema';
 import { errorText, go, sheet, toast } from '../ui';
+import { StoreRefused } from '../db';
 import type { WorldSession } from '../world';
 import { FIRST_KINDS } from './capture';
 
@@ -72,7 +73,10 @@ export function makeFromNoteSheet(s: WorldSession, note: OwElement): void {
       try {
         if (s.get(note.id)) await s.edit(note.id, { supertype: SORTED }, s.serverCopy(note.id), s.writeSeal(note.id, 'supertype'));
       } catch (ex) {
-        toast(`Made, but the note stays in Unsorted. ${errorText(ex)}`);
+        // Never "try again" here: the note's own page offers Make it an element, which would make a second one.
+        toast(ex instanceof StoreRefused
+          ? `Made. The note stays in Unsorted, since ${ex.full ? "this phone's storage is full" : 'this phone would not keep its change just now'}.`
+          : `Made, but the note stays in Unsorted. ${errorText(ex)}`);
       }
       close();
       go(`#/w/${s.id}/e/${id}?fill`);

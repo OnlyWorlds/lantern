@@ -131,7 +131,7 @@ describe('Make it an element, when the store refuses', () => {
     expect(closed).toBe(1);
     const made = (await db.outboxRows(id)).find((r) => r.op === 'create')!.id;
     expect(went).toEqual([`#/w/${id}/e/${made}?fill`]);
-    expect(toasts).toEqual(['Made, but the note stays in Unsorted. This phone would not keep that just now, so it could not be finished. Try again.']);
+    expect(toasts).toEqual(['Made. The note stays in Unsorted, since this phone would not keep its change just now.']);
   });
 
   it('the create refused: nothing is made, the sheet says so and stays, and a retry makes one', async () => {
