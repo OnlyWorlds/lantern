@@ -11,7 +11,7 @@ import { CASES, genSeq, runSeq, setBuildBehind, shrink, type Plant, type Seq } f
 import { SealKeel, type Violation } from './seal-keel';
 
 /** The rules a sound build never breaks; P-late and P-cap are counted, never failures. */
-const FAILS = new Set(['P', 'P-card', 'PK', 'Q', 'L', 'O']);
+const FAILS = new Set(['P', 'P-card', 'PK', 'Q', 'L', 'O', 'D']);
 
 /**
  * Random seeds whose failure is named and accepted, each for its rules only. 16156: Keep mine after
@@ -93,6 +93,7 @@ const EXPECTED: Record<string, string[]> = {
   // The old sheet's text meets the owner's as a card, never written over it.
   'host-row-takes-older-sheet': [],
   'host-row-folds-older-sheet': [],
+  'refused-delete-keeps-waiting-edits': [],
 };
 
 /**

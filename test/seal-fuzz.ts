@@ -178,7 +178,7 @@ export function genSeq(seed: number, maxLen: number): Seq {
   const off = new Set(WEIGHTS.map(([k]) => k).filter((k) => k !== 'edit' && k !== 'save' && k !== 'open' && r() < 0.3));
   const focus: Focus = { el: fel, fields: [f1, pick(r, fs.filter((x) => x !== f1))], off };
   for (let i = 0; i < len; i++) steps.push(genStep(r, focus));
-  return teachDelete(teach({ seed, hidden, steps }, fel), fel);
+  return teachRefusedDelete(teachDelete(teach({ seed, hidden, steps }, fel), fel), fel);
 }
 
 /**
@@ -225,6 +225,28 @@ function teachDelete(seq: Seq, fel: string): Seq {
   const el = t() < 0.75 ? fel : pick(t, ['E1', 'E2', 'P1']);
   const at = Math.floor(t() * (seq.steps.length + 1));
   return { ...seq, steps: [...seq.steps.slice(0, at), { k: 'remove', el }, ...seq.steps.slice(at)], taught: [...(seq.taught ?? []), 'delete'] };
+}
+
+/**
+ * refused-delete: edits of an element wait (no PIN), then Delete; with the PIN keel refuses the delete
+ * (a member below co-builder deletes only what it made), so the edits must come back and go (D).
+ */
+export const REFUSED_DELETE_RATE = 0.02;
+
+function teachRefusedDelete(seq: Seq, fel: string): Seq {
+  const t = rng(seq.seed * 6151 + 29);
+  if (t() >= REFUSED_DELETE_RATE) return seq;
+  const el = t() < 0.75 ? fel : pick(t, ['E1', 'E2', 'P1']);
+  const anEdit = (): Step => {
+    const f = pick(t, FIELDS[el]);
+    if (MULTIS.has(f)) return { k: 'edit', el, f, add: pick(t, OF_TYPE[FIELD_TARGET[f]]) };
+    if (LINKS.has(f)) return { k: 'edit', el, f, set: pick(t, OF_TYPE[FIELD_TARGET[f]]) };
+    if (f === 'element_type') return { k: 'edit', el, f, set: pick(t, ['location', 'character', 'ability']) };
+    return { k: 'edit', el, f };
+  };
+  const shape: Step[] = [{ k: 'pinOff' }, anEdit(), ...(t() < 0.6 ? [anEdit()] : []), { k: 'remove', el }, ...(t() < 0.5 ? [{ k: 'poll' } as Step] : []), { k: 'pinOn' }];
+  const at = Math.floor(t() * (seq.steps.length + 1));
+  return { ...seq, steps: [...seq.steps.slice(0, at), ...shape, ...seq.steps.slice(at)], taught: [...(seq.taught ?? []), 'refused-delete'] };
 }
 
 // ---------- running one sequence ----------
@@ -303,6 +325,15 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
 
   // Every edit() call is one of the person's acts, numbered in the order made (Q's intents).
   let intent = 0;
+  /** Every edit() call's fields, and those still waiting when a Delete was pressed (D). */
+  const edits: { id: string; f: string; n: number; value: unknown }[] = [];
+  const atDelete: { id: string; f: string; n: number; value: unknown }[] = [];
+  // Let it go, on any row but a delete: the person's choice over its values (D).
+  const origDrop = s.drop.bind(s);
+  s.drop = async (row, theirs) => {
+    if (row.op !== 'delete') for (const [f, v] of Object.entries(row.values)) keel.choose(row.id, f, v);
+    return origDrop(row, theirs);
+  };
   let drawCtx: Draw | null = null;
   const planDraws = new Map<string, Draw>();
   // S: the draw's tick for the edit being saved (a sheet's open), and for each plan field's fixing.
@@ -313,6 +344,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
     const n = ++intent;
     for (const [f, v] of Object.entries(values)) {
       keel.intend(eid, f, v, n);
+      edits.push({ id: eid, f, n, value: v });
       const lf = f === 'element_type' ? 'element_id' : f;
       const d = drawCtx ?? planDraws.get(`${eid}.${lf}`);
       if (d) keel.intendDraw(n, lf, d.lo, d.seals);
@@ -448,6 +480,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
     record(row, moved, 'theirs');
     judgeCard(row, moved);
     answered++;
+    for (const f of moved) keel.choose(row.id, f, row.values[f]);
     return s.resolve(row, []);
   };
 
@@ -572,6 +605,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
         break;
       case 'remove':
         // Delete, after its warning: queued like any change, sent in order.
+        atDelete.push(...edits.filter((e) => e.id === st.el && !keel.covered(e.id, e.f, e.n)));
         try {
           await s.remove(st.el);
         } catch (e) {
@@ -667,6 +701,7 @@ export async function runSeq(seq: Seq, opts: RunOpts = {}): Promise<{ violations
   }
   if (s.outbox.length) ret.push({ rule: 'L', key: 'outbox', what: `never quiet: ${snapshot()}` });
   keel.checkQ();
+  keel.checkD(atDelete);
   if (trace) log.push(`-- keel ends: ${['E1', 'E2', 'P1'].map((x) => `${x} ${keel.els.has(x) ? JSON.stringify(keel.show(keel.els.get(x)!)) : 'deleted'}`).join(' · ')}`);
   forgetSession(id);
   await db.removeWorld(id);
@@ -922,6 +957,12 @@ export const CASES: Record<string, Omit<Seq, 'seed'> & { seed?: number }> = {
       { k: 'pinOff' }, { k: 'edit', el: 'E1', f: 'name', bad: true }, { k: 'save', el: 'E1', f: 'description' }, { k: 'pinOn' },
       { k: 'edit', el: 'E1', f: 'name' },
     ],
+  },
+  // A contributor's Delete of an element the owner made, with two edits of it waiting: keel refuses the
+  // delete, and the edits come back and land.
+  'refused-delete-keeps-waiting-edits': {
+    hidden: [],
+    steps: [{ k: 'pinOff' }, { k: 'edit', el: 'E1', f: 'traits', add: 'T2' }, { k: 'edit', el: 'E1', f: 'description' }, { k: 'remove', el: 'E1' }, { k: 'pinOn' }],
   },
   // A Pin deleted while an edit of it waits, by a co-builder: the edit is let go, the delete lands.
   'delete-behind-a-waiting-edit': {

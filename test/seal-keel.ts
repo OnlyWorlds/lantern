@@ -44,9 +44,12 @@ export const PAIR: Record<string, [string, string]> = { pin: ['element_type', 'e
  *    no other writer having touched it since the draw that made the row's value (counted, never a failure).
  * O: a value another writer wrote to a field that is not a link (a text), overwritten by the phone
  *    with no conflict card shown for it and never drawn by the edit that wrote over it.
+ * D: an edit of an element whose delete keel refused, waiting when Delete was pressed, that never
+ *    landed and that the person never let go (Take theirs, Let it go), itself or by a newer edit of
+ *    the field: lost with the delete keel refused.
  */
 export interface Violation {
-  rule: 'P' | 'P-card' | 'P-late' | 'P-cap' | 'PK' | 'Q' | 'L' | 'O' | 'S';
+  rule: 'P' | 'P-card' | 'P-late' | 'P-cap' | 'PK' | 'Q' | 'L' | 'O' | 'S' | 'D';
   key: string;
   what: string;
 }
@@ -59,6 +62,8 @@ export interface Landing {
   at: number;
   /** Its place among the phone's draws and shows (S). */
   tick: number;
+  /** The phone's: the value it sent (D). */
+  sent?: string;
 }
 
 export class SealKeel {
@@ -372,7 +377,7 @@ export class SealKeel {
       const n = this.intents.get(k)?.get(JSON.stringify(sentValue ?? null));
       intent = n !== undefined && n >= 0 ? n : null;
     }
-    list.push({ intent, by, value: JSON.stringify(value ?? null), at: this.seq, tick: ++this.tick });
+    list.push({ intent, by, value: JSON.stringify(value ?? null), at: this.seq, tick: ++this.tick, ...(by === 'phone' ? { sent: JSON.stringify(sentValue ?? null) } : {}) });
   }
 
   /** P at the landing that would lose an id: checked against what the phone drew before it. */
@@ -423,6 +428,31 @@ export class SealKeel {
       const oid = old[icol];
       if (typeof oid === 'string' && oid && (now[icol] !== oid || now[tcol] !== old[tcol]) && (sent[icol] === null || sent[icol] === undefined))
         flag(icol, oid, `pair broken: (${old[tcol]},${oid}) -> (${now[tcol]},${now[icol]})`);
+    }
+  }
+
+  /** (el.field, value key) the person let go (Take theirs on the field, Let it go on a row holding it), or keel refused (D). */
+  letGoByPerson: { k: string; vk: string }[] = [];
+  choose(id: string, f: string, value: unknown): void {
+    this.letGoByPerson.push({ k: SealKeel.key(id, f), vk: JSON.stringify(value ?? null) });
+  }
+
+  /** Edit n of id.f landed, or the person let it go, itself or through a newer edit of the field (D). */
+  covered(id: string, f: string, n: number): boolean {
+    const k = SealKeel.key(id, f);
+    const newest = (vk: string) => this.lastIntent.get(`${k}|${vk}`) ?? -1;
+    return (this.landings.get(k) ?? []).some((l) => l.by === 'phone' && l.sent !== undefined && newest(l.sent) >= n) || this.letGoByPerson.some((c) => c.k === k && newest(c.vk) >= n);
+  }
+
+  /** D at the end: the edits waiting when a delete keel refused was pressed, each landed or let go. */
+  checkD(pending: { id: string; f: string; n: number; value: unknown }[]): void {
+    // A value keel already holds as the phone is served it is not lost (a 412 that finds it there settles
+    // the row with nothing sent).
+    const same = (a: unknown, b: unknown) => JSON.stringify(Array.isArray(a) ? [...a].map(String).sort() : a ?? null) === JSON.stringify(Array.isArray(b) ? [...b].map(String).sort() : b ?? null);
+    for (const p of pending) {
+      if (!this.refusedDeletes.has(p.id) || !this.els.has(p.id) || this.covered(p.id, p.f, p.n)) continue;
+      if (same(this.served(this.els.get(p.id)!)[p.f], p.value)) continue;
+      this.violations.push({ rule: 'D', key: SealKeel.key(p.id, p.f), what: `edit #${p.n} lost with a delete keel refused` });
     }
   }
 
@@ -516,6 +546,8 @@ export class SealKeel {
           for (const x of Array.isArray(fields[f]) ? (fields[f] as string[]) : [fields[f]]) {
             if (typeof x === 'string' && x && !this.sees(x)) {
               this.note(`  keel: PATCH ${id} 400 invalid_link ${f}:${x}`);
+              // Refused by keel, never lost by the phone (D).
+              for (const [g, v] of Object.entries(fields)) this.choose(id, g, v);
               return this.json(400, { error: { code: 'invalid_link', type: 'invalid_request', message: `No element with id ${x}.`, param: f } });
             }
           }
