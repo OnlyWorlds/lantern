@@ -412,7 +412,10 @@ function saveCopyButton(rec: db.WorldRecord): HTMLElement {
 
 async function handOver(id: string, bytes: Uint8Array, name: string): Promise<void> {
   const how = await saveFile(bytes, name);
-  await db.updateWorldRecord(id, { lastCopy: new Date().toISOString() });
+  // The copy has left the phone: a store that refuses its date fails nothing (the reminder asks again).
+  await db.updateWorldRecord(id, { lastCopy: new Date().toISOString() }).catch((e) => {
+    if (!(e instanceof db.StoreRefused)) throw e;
+  });
   toast(how === 'shared' ? 'Copy handed over.' : `Saved ${name}.`);
 }
 

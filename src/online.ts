@@ -696,6 +696,6 @@ async function finishOld(
 
 /** A failure's own words inside a Put it online sentence; the phone's store refusing a write said as one. */
 export function whyNot(e: unknown): string {
-  if (e instanceof db.StoreRefused) return e.full ? "this phone's storage is full: free some space first" : "this phone's storage refused the write";
+  if (e instanceof db.StoreRefused) return e.full ? "this phone's storage is full: free some space first" : "this phone would not keep it just now";
   return e instanceof Error ? e.message : String(e);
 }

@@ -55,11 +55,13 @@ export function makeFromNoteSheet(s: WorldSession, note: OwElement): void {
       err,
       h('div', { class: 'row-gap' }, cancel, ok),
     );
+    // The element made here when filing the note then failed: a retry files the note, never a second one.
+    let made: string | null = null;
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       ok.disabled = true;
       try {
-        const id = await s.create(kind, valuesFromNote(note));
+        const id = (made ??= await s.create(kind, valuesFromNote(note)));
         // Filed, not deleted, as a sort files it: the note keeps the words it came from.
         if (s.get(note.id)) await s.edit(note.id, { supertype: SORTED }, s.serverCopy(note.id), s.writeSeal(note.id, 'supertype'));
         close();

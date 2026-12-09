@@ -1041,8 +1041,8 @@ export class WorldSession {
             }
             this.settledDuringWalk = null;
             if (this.retired) throw RETIRED;
-            await db.clearElements(this.id);
-            await db.applyElements(this.id, [...fresh.values()]);
+            // One transaction: a store that refuses the new copy keeps the old one whole.
+            await db.replaceElements(this.id, [...fresh.values()]);
             this.truth = fresh;
           }
           if (this.retired) throw RETIRED;
@@ -1122,8 +1122,8 @@ export class WorldSession {
       // A read that came back and could not be kept: what was kept before is what is shown.
       this.status = 'error';
       this.statusText = e.full
-        ? "This phone's storage is full, so the newest copy was not saved. Free some space: what this phone has is shown."
-        : "This phone's storage refused the newest copy. What this phone has is shown; try again.";
+        ? "This phone's storage is full, so the newest copy was not kept. Free some space; until then, what this phone has is shown."
+        : "This phone would not keep the newest copy just now. What this phone has is shown; try again.";
     } else {
       this.status = 'error';
       this.statusText = e instanceof Error ? e.message : String(e);
@@ -1375,8 +1375,7 @@ export class WorldSession {
       if (photo) el.image_url = await blobToDataUrl(photo);
       await db.applyElements(this.id, [el]);
       this.truth.set(id, el);
-      const rec = await db.updateWorldRecord(this.id, { count: this.truth.size });
-      if (rec) this.rec = rec;
+      await this.keepCount();
       this.rebuild();
       this.emit();
       return id;
@@ -1433,8 +1432,7 @@ export class WorldSession {
       await db.applyElements(this.id, referrers, [id]);
       this.truth.delete(id);
       for (const r of referrers) this.truth.set(r.id, r);
-      const rec = await db.updateWorldRecord(this.id, { count: this.truth.size });
-      if (rec) this.rec = rec;
+      await this.keepCount();
       this.rebuild();
       this.emit();
       return true;
@@ -1896,11 +1894,34 @@ export class WorldSession {
       await keep('refused', PATH_REFUSAL);
       return false;
     }
+    // The phone's store refused a write on the way (keel may have taken the row and its settle was
+    // refused): the row waits, sent again safely (its If-Match, its Idempotency-Key), and the line says
+    // the storage, never the network.
+    if (e instanceof db.StoreRefused) {
+      await keep('waiting').catch(() => undefined);
+      this.status = 'error';
+      this.statusText = e.full
+        ? "This phone's storage is full, so sending stopped. Your changes wait on this phone: free some space, then send again."
+        : "This phone would not keep what came back just now, so sending stopped. Your changes wait on this phone; send again.";
+      return true;
+    }
     // No network (or a fetch that never answered): wait for the browser to say online.
     await keep('waiting');
     this.status = 'offline';
     this.statusText = 'No connection: your changes wait on this phone';
     return true;
+  }
+
+  /**
+   * The count on the world's record, a cache of what the phone holds: written after the change it counts
+   * has committed, so a store that refuses it fails nothing (the next change writes it again).
+   */
+  private async keepCount(): Promise<void> {
+    const rec = await db.updateWorldRecord(this.id, { count: this.truth.size }).catch((e) => {
+      if (e instanceof db.StoreRefused) return undefined;
+      throw e;
+    });
+    if (rec) this.rec = rec;
   }
 
   /** The element's newest outbox row. */

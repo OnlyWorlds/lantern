@@ -172,19 +172,21 @@ export function pinWhileTyping(btn: HTMLElement, field: HTMLElement): void {
 }
 
 /**
- * A store refusal in words a person can act on. A save (the default) kept nothing of itself in the
- * phone's storage, so it says so. `kept`: a refused row's Try again or Let it go, whose failure leaves
- * the row and every edit it holds in the store as they were, so nothing is lost.
+ * A store refusal in words a person can act on. The default says only that the act could not be
+ * finished: an act of several writes can have kept its first ones (a sort's earlier writes, an element
+ * made before its note was filed), so it never says what was or was not saved. `kept`: a refused row's
+ * Try again or Let it go, whose failure leaves the row and every edit it holds in the store as they
+ * were, so nothing is lost.
  */
 export function storeWords(e: StoreRefused, kept = false): string {
   if (kept) {
     return e.full
       ? "This phone's storage is full. Nothing is lost: free some space on the phone, then try again."
-      : "This phone's storage refused the write. Nothing is lost: try again.";
+      : "This phone would not keep that just now. Nothing is lost: try again.";
   }
   return e.full
-    ? "This phone's storage is full, so this was not saved on the phone. Free some space, then try again."
-    : "This phone's storage refused the write, so this was not saved on the phone. Try again.";
+    ? "This phone's storage is full, so that could not be finished. Free some space, then try again."
+    : "This phone would not keep that just now, so it could not be finished. Try again.";
 }
 
 export function errorText(e: unknown): string {

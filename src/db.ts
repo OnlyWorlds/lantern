@@ -175,11 +175,14 @@ function req<T>(r: IDBRequest<T>): Promise<T> {
   });
 }
 
-/** A write transaction's end (every caller writes). */
+/**
+ * A write transaction's end (every caller writes). Read at the abort, never at a request's error event,
+ * which comes first while the transaction's error is still unset: the abort carries the request's error
+ * (a quota a browser reports on the request keeps its name).
+ */
 function done(t: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     t.oncomplete = () => resolve();
-    t.onerror = () => reject(new StoreRefused(t.error));
     t.onabort = () => reject(new StoreRefused(t.error));
   });
 }
@@ -359,6 +362,16 @@ export async function applyElements(worldId: string, puts: OwElement[], deletes:
   const s = t.objectStore('elements');
   for (const el of puts) s.put(el);
   for (const id of deletes) s.delete(id);
+  await done(t);
+}
+
+/** Every element replaced by `els`, in one transaction: refused, the store keeps what it held. */
+export async function replaceElements(worldId: string, els: OwElement[]): Promise<void> {
+  const db = await world(worldId);
+  const t = db.transaction('elements', 'readwrite');
+  const s = t.objectStore('elements');
+  s.clear();
+  for (const el of els) s.put(el);
   await done(t);
 }
 
