@@ -3,7 +3,7 @@
 // (kv accountTokenMint, beside the token's last eight characters; never a row picked from a list), the
 // world's keys gone with the world, the site signed out. Every revoke is read back as a 401.
 //
-//   CREW_FILE=<crew accounts file> FRAMES_STATE=<scratch dir> node walk/frames-cleanup.mjs [--go --keys | --go]
+//   CREW_WALK_<X>_*=… FRAMES_STATE=<scratch dir> node walk/frames-cleanup.mjs [--go --keys | --go]
 // Without --go it only lists. --go --keys: the two tokens; --go: the world (and its keys) and the site session.
 import { chromium } from 'playwright';
 import fs from 'node:fs';

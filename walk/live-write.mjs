@@ -3,7 +3,7 @@
 // (the inputs are password fields) or a log.
 //   OW_WRITE_KEY=... OW_PIN_FILE=... node walk/live-write.mjs
 // or on a throwaway world of its own, made and deleted around the run:
-//   CREW_FILE=... EXPECT_CLIENT=lantern node walk/live-ground.mjs walk/live-write.mjs
+//   CREW_WALK_<X>_*=… EXPECT_CLIENT=lantern node walk/live-ground.mjs walk/live-write.mjs
 import './guard.mjs';
 import { chromium, devices } from 'playwright';
 import { readFileSync, mkdirSync } from 'node:fs';

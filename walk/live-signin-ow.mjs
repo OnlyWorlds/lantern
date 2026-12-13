@@ -2,19 +2,25 @@
 // a crew account signed in on onlyworlds.com (its own form, in the walk's browser) taps the button in
 // Lantern, takes the consent page if it shows, and must land on Your worlds signed in with nothing typed
 // into Lantern. The token Lantern kept is revoked by its own id (only that one), then must answer 401.
-// Atlas 1.87.0's live walk, on a phone. Credentials come from CREW_FILE and are never printed.
+// Atlas 1.87.0's live walk, on a phone. Credentials come from CREW_WALK_<X>_LOGIN, _PASSWORD and _PIN (X the account's letter, set from outside the repository) and are never printed.
 // CANCEL=1 presses Cancel on the consent page instead: back on the sign-in screen with the cancel line,
 // no token kept, no record left (SDK 4.213.0's `cancelled`).
-// Run from tools/lantern: CREW_FILE=<file> node walk/live-signin-ow.mjs <lantern origin> <out-prefix> [chromium|webkit] [crew-walk-b]
+// Run from tools/lantern: CREW_WALK_<X>_*=… node walk/live-signin-ow.mjs <lantern origin> <out-prefix> [chromium|webkit] [crew-walk-b]
 import './guard.mjs';
 import { chromium, webkit, devices } from 'playwright';
-import fs from 'node:fs';
 import { OwV2Client } from '@onlyworlds/sdk';
 
 const [, , lantern = 'https://lantern.onlyworlds.com', out = 'live-signin-ow', engineName = 'chromium', acct = 'crew-walk-b'] = process.argv;
 const API = 'https://www.onlyworlds.com/api/v2';
-const lines = fs.readFileSync(process.env.CREW_FILE, 'utf8').split(/\r?\n/);
-const [, email, password] = lines.find((l) => l.startsWith(`${acct} `) && l.includes('@')).trim().split(/\s+/);
+// The account, from the environment (set from outside the repository), never printed.
+const crewEnv = (k, need = true) => {
+  const name = `CREW_WALK_${acct.slice(-1).toUpperCase()}_${k}`;
+  if (process.env[name] || !need) return process.env[name];
+  console.error(`set ${name}: the team's walk-accounts runner sets it, from outside the repository`);
+  process.exit(2);
+};
+const login = crewEnv('LOGIN');
+const password = crewEnv('PASSWORD');
 const engine = engineName === 'webkit' ? webkit : chromium;
 const b = await engine.launch();
 const ctx = await b.newContext({ ...(engine === webkit ? devices['iPhone 13'] : devices['Pixel 7']), serviceWorkers: 'block' });
@@ -28,12 +34,12 @@ const step = (s) => report.steps.push(s);
 
 // 0. The walk's own token, minted and recorded by the id keel answered (a delete runs only on ids this
 // walk made and recorded, never on a list's answer; the sign-in code gate's C8).
-const walkToken = await new OwV2Client({ baseUrl: API, client: 'lantern' }).signInWithPassword({ email, password, tokenName: 'Lantern walk S470' });
+const walkToken = await new OwV2Client({ baseUrl: API, client: 'lantern' }).signInWithPassword({ ...(login.includes('@') ? { email: login } : { username: login }), password, tokenName: 'Lantern walk S470' });
 const walkAuth = { Authorization: `Bearer ${walkToken.token}` };
 
 // 1. Signed in on onlyworlds.com, by its own form.
 await p.goto('https://www.onlyworlds.com/accounts/login/');
-await p.fill('input[name="login"]', email);
+await p.fill('input[name="login"]', login);
 await p.fill('input[name="password"]', password);
 await Promise.all([p.waitForURL((u) => !u.pathname.startsWith('/accounts/login'), { timeout: 30000 }), p.locator('form button[type="submit"]').first().click()]);
 step(`site signed in: ${new URL(p.url()).pathname}`);

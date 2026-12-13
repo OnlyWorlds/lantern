@@ -1,23 +1,31 @@
 // A real sign-in through SDK 4.31: a crew account signs in on Lantern
-// with its email, and again with its username; each lands on Your worlds with the phone's own token;
+// with its username, and again with its email (read from keel's /account on the first sign-in's token,
+// since only the name comes from outside); each lands on Your worlds with the phone's own token;
 // each token Lantern minted is recorded by its id as keel answers the mint, then revoked by that id and
 // read back 401; no row is picked from a list. No question is asked, nothing is written.
 //
-// Run from tools/lantern: CREW_FILE=<the crew accounts file> node walk/live-signin.mjs [crew-walk-b]
+// Run from tools/lantern: CREW_WALK_<X>_*=… node walk/live-signin.mjs [crew-walk-b]
 // LANTERN_URL picks the build (default the local preview). Credentials are read at run time, never printed.
 import { chromium } from 'playwright';
-import fs from 'node:fs';
 
 const API = 'https://www.onlyworlds.com/api/v2';
 const SITE = process.env.LANTERN_URL ?? 'http://localhost:5181';
 const acct = process.argv.find((a) => a.startsWith('crew-walk-')) ?? 'crew-walk-b';
-const lines = fs.readFileSync(process.env.CREW_FILE, 'utf8').split(/\r?\n/);
-const [, email, password] = lines.find((l) => l.startsWith(`${acct} `) && l.includes('@')).trim().split(/\s+/);
+// The account, from the environment (set from outside the repository), never printed.
+const crewEnv = (k) => {
+  const name = `CREW_WALK_${acct.slice(-1).toUpperCase()}_${k}`;
+  if (process.env[name]) return process.env[name];
+  console.error(`set ${name}: the team's walk-accounts runner sets it, from outside the repository`);
+  process.exit(2);
+};
+const password = crewEnv('PASSWORD');
+const logins = [crewEnv('LOGIN')];
 
 const browser = await chromium.launch();
 const minted = [];
 let failed = 0;
-for (const login of [email, acct]) {
+for (let i = 0; i < logins.length; i++) {
+  const login = logins[i];
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const page = await ctx.newPage();
   const errors = [];
@@ -51,6 +59,12 @@ for (const login of [email, acct]) {
   if (!ok) failed++;
   console.log(`${ok ? 'ok  ' : 'FAIL'} signed in with the ${which}: ${landed ? 'Your worlds' : `stayed, ${JSON.stringify(err)}`}; token kept: ${typeof token === 'string' && token.startsWith('ow_a_')}; page errors: ${errors.length || 'none'}`);
   if (ok && !minted.some((m) => m.token === token)) { console.log('FAIL the kept token is not one this walk saw minted'); failed++; }
+  if (i === 0 && ok) {
+    // The account's address, from keel's own answer on the token Lantern kept: the second sign-in types it.
+    const me = await fetch(`${API}/account`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) }).then((r) => r.json()).catch(() => null);
+    if (typeof me?.email === 'string' && me.email.includes('@')) logins.push(me.email);
+    else { console.log('FAIL keel\'s /account named no address for the second sign-in'); failed++; }
+  }
   await ctx.close();
 }
 await browser.close();

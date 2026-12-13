@@ -4,7 +4,7 @@
 // friend: a known-of stub) and a lore Construct linked to The Kid. A player link for The Kid opened in Lantern.
 // It prints what keel served the player (GET /me reading_aids, each aid's body: its mark, known_of) and checks the
 // home: the door holds the aids keel's packet names, the lists and search leave them out, the lore stays in.
-// Run: CREW_FILE=<file> [SERVE_DIST=dist] node walk/live-guest-aids.mjs [url] [chromium|webkit] [tag]
+// Run: CREW_WALK_<X>_*=… [SERVE_DIST=dist] node walk/live-guest-aids.mjs [url] [chromium|webkit] [tag]
 // SERVE_DIST serves the local build at the url's origin (keel's CORS admits only its hosts), keel itself real.
 // The teardown revokes the link, deletes the world on the site (its name typed) and revokes only this walk's token.
 import './guard.mjs';
@@ -16,9 +16,16 @@ const [, , url = 'https://lantern.onlyworlds.com', engineName = 'chromium', tag 
 const API = 'https://www.onlyworlds.com/api/v2';
 const OUT = process.env.SHOTS ?? 'walk/shots';
 fs.mkdirSync(OUT, { recursive: true });
-const lines = fs.readFileSync(process.env.CREW_FILE, 'utf8').split(/\r?\n/);
-const [, email, password] = lines.find((l) => l.startsWith('crew-walk-a ') && l.includes('@')).trim().split(/\s+/);
-const pin = lines.find((l) => /^crew-walk-a PIN /i.test(l))?.trim().split(/\s+/)[2];
+// The account, from the environment (set from outside the repository), never printed.
+const crewEnv = (k, need = true) => {
+  const name = `CREW_WALK_A_${k}`;
+  if (process.env[name] || !need) return process.env[name];
+  console.error(`set ${name}: the team's walk-accounts runner sets it, from outside the repository`);
+  process.exit(2);
+};
+const login = crewEnv('LOGIN');
+const password = crewEnv('PASSWORD');
+const pin = crewEnv('PIN', false);
 let failures = 0;
 const check = (ok, what) => {
   console.log(`[${engineName} ${tag}] ${ok ? 'ok  ' : 'FAIL'} ${what}`);
@@ -26,7 +33,7 @@ const check = (ok, what) => {
 };
 const T = () => AbortSignal.timeout(30000);
 
-const signed = await new OwV2Client({}).signInWithPassword({ email, password, tokenName: `S526 Lantern guest aids ${engineName} ${tag} (crew-walk-a)` });
+const signed = await new OwV2Client({}).signInWithPassword({ ...(login.includes('@') ? { email: login } : { username: login }), password, tokenName: `S526 Lantern guest aids ${engineName} ${tag} (crew-walk-a)` });
 const auth = { Authorization: `Bearer ${signed.token}`, 'Content-Type': 'application/json' };
 const name = `S526 Lantern guest aids ${engineName} ${tag} (throwaway)`;
 let res = await fetch(`${API}/account/worlds`, { method: 'POST', headers: auth, body: JSON.stringify({ name }), signal: T() });
@@ -127,7 +134,7 @@ try {
   await page.goto(`https://www.onlyworlds.com/account/worlds/${world.id}/delete`);
   await page.waitForLoadState('networkidle');
   if (await page.locator('input[type="password"]').count()) {
-    await page.locator('input[type="email"], input[name="login"], input[name="email"], input[name="username"]').first().fill(email);
+    await page.locator('input[type="email"], input[name="login"], input[name="email"], input[name="username"]').first().fill(login);
     await page.locator('input[type="password"]').first().fill(password);
     await page.locator('button[type="submit"], input[type="submit"]').first().click();
     await page.waitForLoadState('networkidle');

@@ -4,11 +4,11 @@
 // persistent profile, so a stage can be run again without the ones before it.
 //
 // Run from tools/lantern, one stage at a time:
-//   CREW_FILE=<crew accounts file> FRAMES_STATE=<scratch dir> node walk/frames.mjs <stage>
+//   CREW_WALK_<X>_*=… FRAMES_STATE=<scratch dir> node walk/frames.mjs <stage>
 // Stages: owner-in (L1-L3), owner-read (L4), owner-write (L5, L6, L19, L7), invite (L8),
 //   friend-in (L9-L11), friend-note (L12), player (L13), party (L14), give (L15), share (L16),
 //   refuse (L17). The site's member removals (L13, L18) are frames-site.mjs.
-// Credentials are read from CREW_FILE and never printed.
+// Credentials come from CREW_WALK_<X>_LOGIN, _PASSWORD and _PIN (X the account's letter, set from outside the repository) and never printed.
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -24,11 +24,15 @@ const stateFile = path.join(STATE_DIR, 'state.json');
 const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : {};
 const save = () => fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
 
-const lines = fs.readFileSync(process.env.CREW_FILE, 'utf8').split(/\r?\n/);
+// An account, from the environment (set from outside the repository), never printed.
 function creds(acct) {
-  const [, email, password] = lines.find((l) => l.startsWith(`${acct} `) && l.includes('@')).trim().split(/\s+/);
-  const pin = lines.find((l) => l.startsWith(`${acct} PIN`)).trim().split(/\s+/)[2];
-  return { email, password, pin };
+  const env = (k) => {
+    const name = `CREW_WALK_${acct.slice(-1).toUpperCase()}_${k}`;
+    if (process.env[name]) return process.env[name];
+    console.error(`set ${name}: the team's walk-accounts runner sets it, from outside the repository`);
+    process.exit(2);
+  };
+  return { login: env('LOGIN'), password: env('PASSWORD'), pin: env('PIN') };
 }
 const OWNER = 'crew-walk-b';
 const FRIEND = 'crew-walk-a';
@@ -54,7 +58,7 @@ const extra = async (page, name) => {
 const settle = async (page, ms = 1500) => page.waitForTimeout(ms);
 async function signIn(page, acct) {
   const c = creds(acct);
-  await page.fill('input[aria-label="Email or username"]', c.email);
+  await page.fill('input[aria-label="Email or username"]', c.login);
   await page.fill('input[aria-label="Password"]', c.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).tap();
 }

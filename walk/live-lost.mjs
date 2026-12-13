@@ -11,7 +11,7 @@
 // the original world and writes the file's copy over it, so it must FAIL at those checks.
 // Secrets are never printed.
 // Run from tools/lantern:
-//   CREW_FILE=<crew-walk-accounts.txt> [SERVE_DIST=dist] node walk/live-lost.mjs [url] [chromium|webkit] [tag]
+//   CREW_WALK_<X>_*=… [SERVE_DIST=dist] node walk/live-lost.mjs [url] [chromium|webkit] [tag]
 import fs from 'node:fs';
 import { chromium, webkit, devices } from 'playwright';
 import { OwV2Client, writeWorldFile } from '@onlyworlds/sdk';
@@ -20,9 +20,16 @@ const [, , url = 'https://lantern.onlyworlds.com', engine = 'chromium', tag = 'l
 const OUT = 'walk/shots';
 fs.mkdirSync(OUT, { recursive: true });
 const API = 'https://www.onlyworlds.com/api/v2';
-const lines = fs.readFileSync(process.env.CREW_FILE, 'utf8').split(/\r?\n/);
-const [, email, password] = lines.find((l) => l.startsWith('crew-walk-b ') && l.includes('@')).trim().split(/\s+/);
-const pin = lines.find((l) => l.startsWith('crew-walk-b ') && /\bPIN\b/i.test(l))?.trim().split(/\s+/)[2];
+// The account, from the environment (set from outside the repository), never printed.
+const crewEnv = (k, need = true) => {
+  const name = `CREW_WALK_B_${k}`;
+  if (process.env[name] || !need) return process.env[name];
+  console.error(`set ${name}: the team's walk-accounts runner sets it, from outside the repository`);
+  process.exit(2);
+};
+const login = crewEnv('LOGIN');
+const password = crewEnv('PASSWORD');
+const pin = crewEnv('PIN', false);
 
 let failures = 0;
 const T = `[${engine} ${tag}]`;
@@ -75,7 +82,7 @@ function teardown(why) {
           await page.waitForLoadState('networkidle');
           if (await page.locator('input[type="password"]').count()) {
             await page.evaluate(() => localStorage.setItem('cookieNoticeAccepted', 'true'));
-            await page.locator('input[name="login"], input[type="email"], input[name="email"], input[name="username"]').first().fill(email);
+            await page.locator('input[name="login"], input[type="email"], input[name="email"], input[name="username"]').first().fill(login);
             await page.locator('input[type="password"]').first().fill(password);
             await page.locator('button[type="submit"], input[type="submit"]').first().click();
             await page.waitForLoadState('networkidle');
@@ -186,7 +193,7 @@ const submit = () => p.locator('.sheet button[type="submit"]').tap();
 try {
   console.log(`${T} build`, DIST ? `${fs.readFileSync(`${DIST}/version.json`, 'utf8').trim()} (served from ${DIST})` : await (await fetch(new URL('/version.json', url), limit())).text().catch(() => '?'));
   need(Boolean(pin), 'crew-walk-b has its PIN row');
-  const own = await new OwV2Client({ baseUrl: API, client: 'lantern', fetch: sdkFetch }).signInWithPassword({ email, password, tokenName: 'Lantern walk, lost answer' });
+  const own = await new OwV2Client({ baseUrl: API, client: 'lantern', fetch: sdkFetch }).signInWithPassword({ ...(login.includes('@') ? { email: login } : { username: login }), password, tokenName: 'Lantern walk, lost answer' });
   tokens.push({ id: own.id, token: own.token, by: 'walk' });
   console.log(`${T}      the walk's token ${own.id} (recorded)`);
   const acct = { Authorization: `Bearer ${own.token}`, 'Content-Type': 'application/json' };
@@ -206,7 +213,7 @@ try {
 
   // Lantern's own sign-in.
   await p.goto(new URL('/#/signin', url).href);
-  await p.getByLabel('Email or username').fill(email);
+  await p.getByLabel('Email or username').fill(login);
   await p.getByLabel('Password').fill(password);
   await p.getByRole('button', { name: 'Sign in', exact: true }).tap();
   need(await p.waitForURL(/#\/(worlds|join)/, { timeout: 30000 }).then(() => true, () => false), `Lantern's sign-in lands (${await screen()})`);

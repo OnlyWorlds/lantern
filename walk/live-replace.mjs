@@ -4,15 +4,21 @@
 // keeps T2. New build: T1 answers 401 and T2 200. The control (the build before): T1 still 200.
 // Every token is recorded from keel's own mint answer and taken back by that id at the end; nothing
 // is found by a list or a filter. Credentials and tokens are never printed. Claim the account first.
-// Run from tools/lantern: CREW_FILE=<file> node walk/live-replace.mjs [lantern origin] [tag]
+// Run from tools/lantern: CREW_WALK_<X>_*=… node walk/live-replace.mjs [lantern origin] [tag]
 import './guard.mjs';
 import { chromium, devices } from 'playwright';
-import fs from 'node:fs';
 
 const [, , url = 'https://lantern.onlyworlds.com', tag = 'live'] = process.argv;
 const API = 'https://www.onlyworlds.com/api/v2';
-const lines = fs.readFileSync(process.env.CREW_FILE, 'utf8').split(/\r?\n/);
-const [, email, password] = lines.find((l) => l.startsWith('crew-walk-b ') && l.includes('@')).trim().split(/\s+/);
+// The account, from the environment (set from outside the repository), never printed.
+const crewEnv = (k, need = true) => {
+  const name = `CREW_WALK_B_${k}`;
+  if (process.env[name] || !need) return process.env[name];
+  console.error(`set ${name}: the team's walk-accounts runner sets it, from outside the repository`);
+  process.exit(2);
+};
+const login = crewEnv('LOGIN');
+const password = crewEnv('PASSWORD');
 let failures = 0;
 const say = (s) => console.log(`[chromium ${tag}] ${s}`);
 const check = (ok, what) => { say(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failures++; };
@@ -53,7 +59,7 @@ try {
   a.on('pageerror', (e) => errors.push(String(e).slice(0, 160)));
   say(`build ${await (await fetch(new URL('/version.json', url))).text().catch(() => '?')}`);
   await a.goto('https://www.onlyworlds.com/accounts/login/');
-  await a.fill('input[name="login"]', email);
+  await a.fill('input[name="login"]', login);
   await a.fill('input[name="password"]', password);
   await Promise.all([a.waitForURL((u) => !u.pathname.startsWith('/accounts/login'), { timeout: 30000 }), a.locator('form button[type="submit"]').first().tap()]);
   await a.goto(new URL('/#/signin', url).href);
@@ -65,7 +71,7 @@ try {
   const bt = await ctx.newPage();
   bt.on('pageerror', (e) => errors.push(String(e).slice(0, 160)));
   await bt.goto(new URL('/#/signin', url).href);
-  await bt.getByLabel('Email or username').fill(email);
+  await bt.getByLabel('Email or username').fill(login);
   await bt.getByLabel('Password').fill(password);
   await bt.getByRole('button', { name: 'Sign in', exact: true }).tap();
   await bt.waitForURL(/#\/(worlds|join)/, { timeout: 30000 });

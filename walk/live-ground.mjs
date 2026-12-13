@@ -9,7 +9,7 @@
 //      that name is this run's), the account's list read to show it gone; the token revoked by id, read back 401.
 // Secrets are never printed.
 // Run from tools/lantern:
-//   CREW_FILE=<crew-walk-accounts.txt> [LANTERN_URL=...] node walk/live-ground.mjs walk/live-write.mjs
+//   CREW_WALK_<X>_*=… [LANTERN_URL=...] node walk/live-ground.mjs walk/live-write.mjs
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,9 +19,16 @@ import { OwV2Client } from '@onlyworlds/sdk';
 
 const [, , walk = 'walk/live-write.mjs', ...rest] = process.argv;
 const API = 'https://www.onlyworlds.com/api/v2';
-const lines = fs.readFileSync(process.env.CREW_FILE, 'utf8').split(/\r?\n/);
-const [, email, password] = lines.find((l) => l.startsWith('crew-walk-b ') && l.includes('@')).trim().split(/\s+/);
-const pin = lines.find((l) => l.startsWith('crew-walk-b ') && /\bPIN\b/i.test(l))?.trim().split(/\s+/)[2];
+// The account, from the environment (set from outside the repository), never printed.
+const crewEnv = (k, need = true) => {
+  const name = `CREW_WALK_B_${k}`;
+  if (process.env[name] || !need) return process.env[name];
+  console.error(`set ${name}: the team's walk-accounts runner sets it, from outside the repository`);
+  process.exit(2);
+};
+const login = crewEnv('LOGIN');
+const password = crewEnv('PASSWORD');
+const pin = crewEnv('PIN', false);
 const NAME = `Lantern walk ground ${Date.now().toString(36)}`;
 const limit = () => ({ signal: AbortSignal.timeout(15000) });
 const sdkFetch = (u, init = {}) => fetch(u, { ...init, signal: init.signal ?? AbortSignal.timeout(15000) });
@@ -36,7 +43,7 @@ const picturesFile = path.join(os.tmpdir(), `lantern-ground-${process.pid}-${Dat
 
 try {
   if (!check(Boolean(pin), 'crew-walk-b has its PIN row')) throw new Error('stopped');
-  const own = await new OwV2Client({ baseUrl: API, client: 'lantern', fetch: sdkFetch }).signInWithPassword({ email, password, tokenName: 'Lantern walk, ground' });
+  const own = await new OwV2Client({ baseUrl: API, client: 'lantern', fetch: sdkFetch }).signInWithPassword({ ...(login.includes('@') ? { email: login } : { username: login }), password, tokenName: 'Lantern walk, ground' });
   token = { id: own.id, token: own.token };
   console.log(`[ground]      the walk's token ${own.id} (recorded)`);
   const r = await fetch(`${API}/account/worlds`, {
@@ -71,7 +78,7 @@ try {
         await page.waitForLoadState('networkidle');
         if (await page.locator('input[type="password"]').count()) {
           await page.evaluate(() => localStorage.setItem('cookieNoticeAccepted', 'true'));
-          await page.locator('input[name="login"], input[type="email"], input[name="email"], input[name="username"]').first().fill(email);
+          await page.locator('input[name="login"], input[type="email"], input[name="email"], input[name="username"]').first().fill(login);
           await page.locator('input[type="password"]').first().fill(password);
           await page.locator('button[type="submit"], input[type="submit"]').first().click();
           await page.waitForLoadState('networkidle');

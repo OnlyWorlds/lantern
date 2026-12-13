@@ -3,7 +3,7 @@
 // the media host, whose edge cache would keep a fetched picture answering after its bytes are gone),
 // and writes the picture's address to GROUND_PICTURES_FILE. live-ground.mjs, after the world's delete,
 // reads each address once and expects 404.
-//   CREW_FILE=... node walk/live-ground.mjs walk/live-world-pictures.mjs
+//   CREW_WALK_<X>_*=… node walk/live-ground.mjs walk/live-world-pictures.mjs
 import { readFileSync, writeFileSync } from 'node:fs';
 import { OwV2Client } from '@onlyworlds/sdk';
 

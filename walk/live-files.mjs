@@ -2,9 +2,9 @@
 // Characters; a file added to one through the SDK (as Atlas adds it). Lantern opens the world with its
 // key and PIN. Checks: the Character with no file shows no Files (the control); the one with a file
 // lists it (label, name, the line); Download hands the browser the same bytes.
-// Credentials from CREW_FILE, never printed; STATE (session scratch) keeps the world and the token for
+// Credentials come from CREW_WALK_<X>_LOGIN, _PASSWORD and _PIN (X the account's letter, set from outside the repository), never printed; STATE (session scratch) keeps the world and the token for
 // the teardown.
-// Run: CREW_FILE=<file> STATE=<json> LANTERN_URL=https://lantern.onlyworlds.com node walk/live-files.mjs
+// Run: CREW_WALK_<X>_*=… STATE=<json> LANTERN_URL=https://lantern.onlyworlds.com node walk/live-files.mjs
 import './guard.mjs';
 import { chromium, devices } from 'playwright';
 import { OwV2Client } from '@onlyworlds/sdk';
@@ -14,16 +14,23 @@ const API = 'https://www.onlyworlds.com/api/v2';
 const BASE = process.env.LANTERN_URL ?? 'https://lantern.onlyworlds.com';
 const OUT = 'walk/shots';
 fs.mkdirSync(OUT, { recursive: true });
-const lines = fs.readFileSync(process.env.CREW_FILE, 'utf8').split(/\r?\n/);
-const [email, password] = lines.find((l) => l.startsWith('crew-walk-b ') && l.includes('@')).trim().split(/\s+/).slice(1);
-const pin = lines.find((l) => /^crew-walk-b PIN /i.test(l))?.trim().split(/\s+/)[2];
+// The account, from the environment (set from outside the repository), never printed.
+const crewEnv = (k, need = true) => {
+  const name = `CREW_WALK_B_${k}`;
+  if (process.env[name] || !need) return process.env[name];
+  console.error(`set ${name}: the team's walk-accounts runner sets it, from outside the repository`);
+  process.exit(2);
+};
+const login = crewEnv('LOGIN');
+const password = crewEnv('PASSWORD');
+const pin = crewEnv('PIN', false);
 let failures = 0;
 const check = (ok, what) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`);
   if (!ok) failures++;
 };
 
-const signed = await new OwV2Client({}).signInWithPassword({ email, password, tokenName: 'S435 Lantern files walk (crew-walk-b)' });
+const signed = await new OwV2Client({}).signInWithPassword({ ...(login.includes('@') ? { email: login } : { username: login }), password, tokenName: 'S435 Lantern files walk (crew-walk-b)' });
 const state = { b: { token: signed.token, id: signed.id }, name: 'S435 Lantern files walk (throwaway)' };
 fs.writeFileSync(process.env.STATE, JSON.stringify(state));
 const a0 = { Authorization: `Bearer ${signed.token}`, 'Content-Type': 'application/json' };

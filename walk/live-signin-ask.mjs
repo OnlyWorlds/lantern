@@ -6,8 +6,8 @@
 // and the cleanup step (`--cleanup`) revokes those ids alone and reads each back; it never picks a row
 // from a list. The scratch world is deleted on the site (its name typed), which takes its keys with it.
 //
-// Run from tools/lantern: CREW_FILE=<the crew accounts file> node walk/live-signin-ask.mjs [crew-walk-b]
-// Credentials are read from CREW_FILE at run time and never printed.
+// Run from tools/lantern: CREW_WALK_<X>_*=… node walk/live-signin-ask.mjs [crew-walk-b]
+// Credentials come from CREW_WALK_<X>_LOGIN, _PASSWORD and _PIN (X the account's letter, set from outside the repository) and never printed.
 import { chromium } from 'playwright';
 import { OwV2Client } from '@onlyworlds/sdk';
 import fs from 'node:fs';
@@ -20,9 +20,16 @@ const OUT = path.resolve('walk/shots/live-signin-ask');
 fs.mkdirSync(OUT, { recursive: true });
 
 const acct = process.argv.find((a) => a.startsWith('crew-walk-')) ?? 'crew-walk-b';
-const lines = fs.readFileSync(process.env.CREW_FILE, 'utf8').split(/\r?\n/);
-const [, email, password] = lines.find((l) => l.startsWith(`${acct} `) && l.includes('@')).trim().split(/\s+/);
-const pin = lines.find((l) => l.startsWith(`${acct} PIN`)).trim().split(/\s+/)[2];
+// The account, from the environment (set from outside the repository), never printed.
+const crewEnv = (k, need = true) => {
+  const name = `CREW_WALK_${acct.slice(-1).toUpperCase()}_${k}`;
+  if (process.env[name] || !need) return process.env[name];
+  console.error(`set ${name}: the team's walk-accounts runner sets it, from outside the repository`);
+  process.exit(2);
+};
+const login = crewEnv('LOGIN');
+const password = crewEnv('PASSWORD');
+const pin = crewEnv('PIN', false);
 const MINTED = path.join(OUT, 'minted.json');
 const record = (row) => {
   const all = fs.existsSync(MINTED) ? JSON.parse(fs.readFileSync(MINTED, 'utf8')) : [];
@@ -32,7 +39,7 @@ const record = (row) => {
 
 async function setupToken(name) {
   const res = await fetch(`${AUTH}/auth/login`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...(login.includes('@') ? { email: login } : { username: login }), password }),
   });
   const session = (await res.json()).meta?.session_token;
   if (!session) throw new Error(`login refused: ${res.status}`);
@@ -108,7 +115,7 @@ let n = 0;
 const shot = (name) => page.screenshot({ path: path.join(OUT, `${String(++n).padStart(2, '0')}-${name}.png`) });
 
 await page.goto(`${SITE}/#/signin`);
-await page.fill('input[type="email"]', email);
+await page.fill('input[type="email"]', login);
 await page.fill('input[aria-label="Password"]', password);
 await shot('signin');
 await page.click('button[type="submit"]:has-text("Sign in")');
@@ -135,4 +142,4 @@ await shot('ask');
 console.log('page errors:', errors.length ? errors.join(' | ') : 'none');
 console.log('at', new Date().toISOString());
 await browser.close();
-console.log(`cleanup: CREW_FILE=... node walk/live-signin-ask.mjs ${acct} --cleanup; then delete the world ${worldId} on the site`);
+console.log(`cleanup: CREW_WALK_<X>_*=… node walk/live-signin-ask.mjs ${acct} --cleanup; then delete the world ${worldId} on the site`);

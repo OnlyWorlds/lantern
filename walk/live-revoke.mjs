@@ -4,7 +4,7 @@
 // build with the revoke: 401, "Signed out. Lantern's token is revoked on OnlyWorlds. ..." The build
 // before (the control): the token still works (200), so the walk revokes it itself by the id it
 // recorded. Tokens and secrets are never printed.
-// Run from tools/lantern: CREW_FILE=<crew-walk-accounts.txt> node walk/live-revoke.mjs [url] [chromium|webkit] [tag]
+// Run from tools/lantern: CREW_WALK_<X>_*=… node walk/live-revoke.mjs [url] [chromium|webkit] [tag]
 import fs from 'node:fs';
 import { chromium, webkit, devices } from 'playwright';
 
@@ -12,8 +12,15 @@ const [, , url = 'https://lantern.onlyworlds.com', engine = 'chromium', tag = 'l
 const OUT = 'walk/shots';
 fs.mkdirSync(OUT, { recursive: true });
 const API = 'https://www.onlyworlds.com/api/v2';
-const lines = fs.readFileSync(process.env.CREW_FILE, 'utf8').split(/\r?\n/);
-const [, email, password] = lines.find((l) => l.startsWith('crew-walk-b ') && l.includes('@')).trim().split(/\s+/);
+// The account, from the environment (set from outside the repository), never printed.
+const crewEnv = (k, need = true) => {
+  const name = `CREW_WALK_B_${k}`;
+  if (process.env[name] || !need) return process.env[name];
+  console.error(`set ${name}: the team's walk-accounts runner sets it, from outside the repository`);
+  process.exit(2);
+};
+const login = crewEnv('LOGIN');
+const password = crewEnv('PASSWORD');
 let failures = 0;
 const check = (ok, what) => { console.log(`[${engine} ${tag}] ${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failures++; };
 
@@ -36,7 +43,7 @@ try {
   await p.goto(url);
   console.log(`[${engine} ${tag}] build`, await (await fetch(new URL('/version.json', url))).text().catch(() => '?'));
   await p.goto(new URL('/#/signin', url).href);
-  await p.getByLabel('Email or username').fill(email);
+  await p.getByLabel('Email or username').fill(login);
   await p.getByLabel('Password').fill(password);
   await p.getByRole('button', { name: 'Sign in', exact: true }).tap();
   await p.waitForURL(/#\/(worlds|join)/, { timeout: 30000 });

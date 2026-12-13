@@ -2,7 +2,7 @@
 // is taken out (L13's setup, L18). The owner's phone (crew-walk-b, standing in for Titus) as a
 // persistent profile beside frames.mjs's two.
 //
-//   CREW_FILE=<crew accounts file> FRAMES_STATE=<scratch dir> node walk/frames-site.mjs <stage> [frame id]
+//   CREW_WALK_<X>_*=… FRAMES_STATE=<scratch dir> node walk/frames-site.mjs <stage> [frame id]
 // Stages: probe (the Access pane's members, printed), remove <frame id> (removes crew-walk-a).
 import { chromium } from 'playwright';
 import fs from 'node:fs';
@@ -13,8 +13,11 @@ const BASE = 'https://www.onlyworlds.com';
 const OUT = process.env.LANTERN_SHOTS ?? path.join(os.tmpdir(), 'lantern-shots');
 const STATE_DIR = process.env.FRAMES_STATE;
 const state = JSON.parse(fs.readFileSync(path.join(STATE_DIR, 'state.json'), 'utf8'));
-const lines = fs.readFileSync(process.env.CREW_FILE, 'utf8').split(/\r?\n/);
-const password = lines.find((l) => l.startsWith('crew-walk-b ') && l.includes('@')).trim().split(/\s+/)[2];
+const password = process.env.CREW_WALK_B_PASSWORD;
+if (!password) {
+  console.error(`set CREW_WALK_B_PASSWORD: the team's walk-accounts runner sets it, from outside the repository`);
+  process.exit(2);
+}
 
 const ctx = await chromium.launchPersistentContext(path.join(STATE_DIR, 'owner-site'), {
   viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,

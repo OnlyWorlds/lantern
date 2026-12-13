@@ -13,7 +13,7 @@
 // The control is the live build before the trail (f38d057): it must FAIL at the first trail check and still
 // take everything back. Secrets are never printed.
 // Run from tools/lantern:
-//   CREW_FILE=<crew-walk-accounts.txt> node walk/live-trail.mjs [url] [chromium|webkit|firefox] [tag]
+//   CREW_WALK_<X>_*=… node walk/live-trail.mjs [url] [chromium|webkit|firefox] [tag]
 import fs from 'node:fs';
 import { chromium, webkit, firefox, devices } from 'playwright';
 import { OwV2Client } from '@onlyworlds/sdk';
@@ -24,9 +24,16 @@ const TOKEN_NAME = 'Lantern walk, trail';
 const OUT = 'walk/shots';
 fs.mkdirSync(OUT, { recursive: true });
 const API = 'https://www.onlyworlds.com/api/v2';
-const lines = fs.readFileSync(process.env.CREW_FILE, 'utf8').split(/\r?\n/);
-const [, email, password] = lines.find((l) => l.startsWith('crew-walk-b ') && l.includes('@')).trim().split(/\s+/);
-const pin = lines.find((l) => l.startsWith('crew-walk-b ') && /\bPIN\b/i.test(l))?.trim().split(/\s+/)[2];
+// The account, from the environment (set from outside the repository), never printed.
+const crewEnv = (k, need = true) => {
+  const name = `CREW_WALK_B_${k}`;
+  if (process.env[name] || !need) return process.env[name];
+  console.error(`set ${name}: the team's walk-accounts runner sets it, from outside the repository`);
+  process.exit(2);
+};
+const login = crewEnv('LOGIN');
+const password = crewEnv('PASSWORD');
+const pin = crewEnv('PIN', false);
 
 let failures = 0;
 const T = `[${engine} ${tag}]`;
@@ -133,7 +140,7 @@ try {
   need(Boolean(pin), 'crew-walk-b has its PIN row');
 
   // ---- 1. Seed, every id recorded before the next step ----
-  const own = await new OwV2Client({ baseUrl: API, client: 'lantern', fetch: sdkFetch }).signInWithPassword({ email, password, tokenName: TOKEN_NAME });
+  const own = await new OwV2Client({ baseUrl: API, client: 'lantern', fetch: sdkFetch }).signInWithPassword({ ...(login.includes('@') ? { email: login } : { username: login }), password, tokenName: TOKEN_NAME });
   tokens.push({ id: own.id, token: own.token, by: 'walk' });
   console.log(`${T}      the walk's token ${own.id} (recorded)`);
   const worlds = (await (await fetch(`${API}/account/worlds`, { headers: { Authorization: `Bearer ${own.token}` }, ...limit() })).json()).data ?? [];
@@ -157,7 +164,7 @@ try {
   const asked = await p.waitForFunction(() => /Sign in to open this world/.test(document.body.innerText), null, { timeout: 15000 }).then(() => true, () => false);
   need(asked, `signed out in Lantern, the door asks for a sign-in (${await screen()})`);
   await p.locator('[data-screen="open"] a', { hasText: 'Sign in' }).tap();
-  await p.locator('input[aria-label="Email or username"]').fill(email);
+  await p.locator('input[aria-label="Email or username"]').fill(login);
   await p.getByLabel('Password').fill(password);
   await p.getByRole('button', { name: 'Sign in', exact: true }).tap();
   const named = await p.waitForFunction((n) => document.querySelector('[data-screen="open"]')?.textContent?.includes(`Open ${n} on this phone?`), world.name, { timeout: 30000 }).then(() => true, () => false);

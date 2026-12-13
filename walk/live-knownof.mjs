@@ -4,7 +4,7 @@
 // empty-field toggle; The Kid's page has its rows and no line (the control). The control build is the same walk on a
 // build before the stub (LANTERN_URL).
 // The teardown revokes the link, deletes the world on the site (its name typed) and revokes only this walk's token.
-// Run: CREW_FILE=<file> LANTERN_URL=<url> SHOTS=<dir> node walk/live-knownof.mjs [webkit|chromium]
+// Run: CREW_WALK_<X>_*=… LANTERN_URL=<url> SHOTS=<dir> node walk/live-knownof.mjs [webkit|chromium]
 import './guard.mjs';
 import { chromium, webkit, devices } from 'playwright';
 import { OwV2Client } from '@onlyworlds/sdk';
@@ -15,16 +15,23 @@ const BASE = process.env.LANTERN_URL ?? 'https://lantern.onlyworlds.com';
 const OUT = process.env.SHOTS ?? 'walk/shots';
 fs.mkdirSync(OUT, { recursive: true });
 const engineName = process.argv[2] ?? 'chromium';
-const lines = fs.readFileSync(process.env.CREW_FILE, 'utf8').split(/\r?\n/);
-const [, email, password] = lines.find((l) => l.startsWith('crew-walk-a ') && l.includes('@')).trim().split(/\s+/);
-const pin = lines.find((l) => /^crew-walk-a PIN /i.test(l))?.trim().split(/\s+/)[2];
+// The account, from the environment (set from outside the repository), never printed.
+const crewEnv = (k, need = true) => {
+  const name = `CREW_WALK_A_${k}`;
+  if (process.env[name] || !need) return process.env[name];
+  console.error(`set ${name}: the team's walk-accounts runner sets it, from outside the repository`);
+  process.exit(2);
+};
+const login = crewEnv('LOGIN');
+const password = crewEnv('PASSWORD');
+const pin = crewEnv('PIN', false);
 let failures = 0;
 const check = (ok, what) => {
   console.log(`[${engineName}] ${ok ? 'ok  ' : 'FAIL'} ${what}`);
   if (!ok) failures++;
 };
 
-const signed = await new OwV2Client({}).signInWithPassword({ email, password, tokenName: `S444 Lantern known-of walk ${engineName} (crew-walk-a)` });
+const signed = await new OwV2Client({}).signInWithPassword({ ...(login.includes('@') ? { email: login } : { username: login }), password, tokenName: `S444 Lantern known-of walk ${engineName} (crew-walk-a)` });
 const auth = { Authorization: `Bearer ${signed.token}`, 'Content-Type': 'application/json' };
 const name = `S444 Lantern known of ${engineName} (throwaway)`;
 let res = await fetch(`${API}/account/worlds`, { method: 'POST', headers: auth, body: JSON.stringify({ name }) });
@@ -91,7 +98,7 @@ try {
   await page.goto(`https://www.onlyworlds.com/account/worlds/${world.id}/delete`);
   await page.waitForLoadState('networkidle');
   if (await page.locator('input[type="password"]').count()) {
-    await page.locator('input[type="email"], input[name="login"], input[name="email"], input[name="username"]').first().fill(email);
+    await page.locator('input[type="email"], input[name="login"], input[name="email"], input[name="username"]').first().fill(login);
     await page.locator('input[type="password"]').first().fill(password);
     await page.locator('button[type="submit"], input[type="submit"]').first().click();
     await page.waitForLoadState('networkidle');

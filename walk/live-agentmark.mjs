@@ -3,7 +3,7 @@
 // then read on live Lantern: the quiet line under its kind; a person's element shows none. The
 // scratch element is deleted at the end, whatever happened. Keys never reach a screenshot or a log.
 //   OW_PIN_FILE=... node walk/live-agentmark.mjs   (LANTERN_URL defaults to the live host)
-// or on a throwaway world of its own: CREW_FILE=... node walk/live-ground.mjs walk/live-agentmark.mjs
+// or on a throwaway world of its own: CREW_WALK_<X>_*=… node walk/live-ground.mjs walk/live-agentmark.mjs
 import './guard.mjs';
 import { chromium, devices } from 'playwright';
 import { readFileSync, mkdirSync } from 'node:fs';

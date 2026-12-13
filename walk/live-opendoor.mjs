@@ -3,7 +3,7 @@
 // on its home; then a link to one of its elements opens at once, with no new key. Records the token
 // and the world key keel mints for it, and revokes both by those ids at the end. The build before the
 // door (the control) says "That page is not in Lantern." at the first check. Secrets are never printed.
-// Run from tools/lantern: CREW_FILE=<crew-walk-accounts.txt> node walk/live-opendoor.mjs [url] [chromium|webkit] [tag] [world name]
+// Run from tools/lantern: CREW_WALK_<X>_*=… node walk/live-opendoor.mjs [url] [chromium|webkit] [tag] [world name]
 import fs from 'node:fs';
 import { chromium, webkit, devices } from 'playwright';
 import { OwV2Client } from '@onlyworlds/sdk';
@@ -12,9 +12,16 @@ const [, , url = 'https://lantern.onlyworlds.com', engine = 'chromium', tag = 'l
 const OUT = 'walk/shots';
 fs.mkdirSync(OUT, { recursive: true });
 const API = 'https://www.onlyworlds.com/api/v2';
-const lines = fs.readFileSync(process.env.CREW_FILE, 'utf8').split(/\r?\n/);
-const [, email, password] = lines.find((l) => l.startsWith('crew-walk-b ') && l.includes('@')).trim().split(/\s+/);
-const pin = lines.find((l) => l.startsWith('crew-walk-b ') && /\bPIN\b/i.test(l))?.trim().split(/\s+/)[2];
+// The account, from the environment (set from outside the repository), never printed.
+const crewEnv = (k, need = true) => {
+  const name = `CREW_WALK_B_${k}`;
+  if (process.env[name] || !need) return process.env[name];
+  console.error(`set ${name}: the team's walk-accounts runner sets it, from outside the repository`);
+  process.exit(2);
+};
+const login = crewEnv('LOGIN');
+const password = crewEnv('PASSWORD');
+const pin = crewEnv('PIN', false);
 let writer = null;
 const walkKeys = [];
 const madeIds = [];
@@ -43,7 +50,7 @@ const screen = async () => (await p.locator('main').first().innerText().catch(()
 try {
   console.log(`[${engine} ${tag}] build`, await (await fetch(new URL('/version.json', url), limit)).text().catch(() => '?'));
   // The world's id, read with a token the walk mints and revokes itself (never printed).
-  const own = await new OwV2Client({ baseUrl: API, client: 'lantern' }).signInWithPassword({ email, password, tokenName: 'Lantern walk, open door' });
+  const own = await new OwV2Client({ baseUrl: API, client: 'lantern' }).signInWithPassword({ ...(login.includes('@') ? { email: login } : { username: login }), password, tokenName: 'Lantern walk, open door' });
   tokens.push({ id: own.id, token: own.token });
   const worlds = (await (await fetch(`${API}/account/worlds`, { headers: { Authorization: `Bearer ${own.token}` }, ...limit() })).json()).data;
   const world = worlds.find((w) => w.name === worldName);
@@ -66,7 +73,7 @@ try {
 
   // 2. The sign-in, then the question by name.
   await p.locator('[data-screen="open"] a', { hasText: 'Sign in' }).tap();
-  await p.locator('input[aria-label="Email or username"]').fill(email);
+  await p.locator('input[aria-label="Email or username"]').fill(login);
   await p.getByLabel('Password').fill(password);
   await p.getByRole('button', { name: 'Sign in', exact: true }).tap();
   const named = await p.waitForFunction((n) => document.querySelector('[data-screen="open"]')?.textContent?.includes(`Open ${n} on this phone?`), world.name, { timeout: 30000 }).then(() => true, () => false);
