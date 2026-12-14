@@ -79,8 +79,9 @@ export function setBuildBehind(v: boolean): void {
 function sameValue(a: unknown, b: unknown): boolean {
   const norm = (v: unknown) => {
     if (isEmptyValue(v)) return null;
-    // A multi-link is a set: order and a repeat say nothing (OnlyWorlds keeps each element of a multi-link once).
-    if (Array.isArray(v)) return [...new Set(v.map(String))].sort();
+    // A multi-link's order is part of its value, compared place by place; a repeat says nothing,
+    // since OnlyWorlds keeps each element of a multi-link once, in its first place.
+    if (Array.isArray(v)) return [...new Set(v.map(String))];
     return v;
   };
   return JSON.stringify(norm(a)) === JSON.stringify(norm(b));

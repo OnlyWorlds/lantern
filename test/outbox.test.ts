@@ -642,7 +642,7 @@ describe('outbox', () => {
     expect(keel.els.get('a')).toMatchObject({ name: 'Ada Vell', age: 51 });
   });
 
-  it('a link set compares as a set: a reordered array is not a conflict', async () => {
+  it("a link list's order is its value: another writer's reorder under an open edit is a conflict, never overwritten", async () => {
     keel.put({ id: 'a', type: 'character', name: 'Ada', friends: ['x', 'y'] });
     const s = await freshWorld();
     await s.pull();
@@ -650,8 +650,31 @@ describe('outbox', () => {
     keel.put({ ...keel.els.get('a')!, friends: ['y', 'x'] });
     setPin(s.rec, '1234');
     await s.flush();
+    expect(s.needsYouCount()).toBe(1);
+    expect(keel.els.get('a')?.friends).toEqual(['y', 'x']);
+  });
+
+  it('a list held in its own order is sent and read back in that order (c, a, b)', async () => {
+    keel.put({ id: 'a', type: 'character', name: 'Ada', species: ['c', 'a', 'b'] });
+    const s = await freshWorld();
+    await s.pull();
+    await s.edit('a', { species: ['c', 'a', 'b', 'd'] });
+    setPin(s.rec, '1234');
+    await s.flush();
     expect(s.needsYouCount()).toBe(0);
-    expect(keel.els.get('a')?.friends).toEqual(['x', 'y', 'z']);
+    expect(keel.els.get('a')?.species).toEqual(['c', 'a', 'b', 'd']);
+  });
+
+  it('a change of order alone is sent, and a stale base still resends it', async () => {
+    keel.put({ id: 'a', type: 'character', name: 'Ada', species: ['c', 'a', 'b'] });
+    const s = await freshWorld();
+    await s.pull();
+    await s.edit('a', { species: ['a', 'b', 'c'] });
+    keel.put({ ...keel.els.get('a')!, name: 'Ada Vell' });
+    setPin(s.rec, '1234');
+    await s.flush();
+    expect(s.outbox.filter((r) => r.state === 'refused')).toEqual([]);
+    expect(keel.els.get('a')?.species).toEqual(['a', 'b', 'c']);
   });
 
   it('a wrong PIN stops the outbox and asks again, once', async () => {

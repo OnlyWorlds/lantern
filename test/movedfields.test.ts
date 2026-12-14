@@ -9,7 +9,20 @@ type Row = Parameters<typeof movedFields>[0];
 const row = (base: Record<string, unknown>, values: Record<string, unknown>) => ({ base, values }) as unknown as Row;
 const el = (o: Record<string, unknown>) => ({ id: 'e', type: 'narrative', ...o }) as unknown as OwElement;
 
-describe('movedFields: a multi-link compared as a set', () => {
+describe('movedFields: a multi-link compared place by place, a repeat kept once', () => {
+  it('another writer reordered the list: it moved (c, a, b against a, b, c)', () => {
+    expect(movedFields(row({ species: ['c', 'a', 'b'] }, { species: ['c', 'a', 'b', 'd'] }), el({ species: ['a', 'b', 'c'] }))).toEqual(['species']);
+  });
+
+  it('the same ids in the same order: nothing moved', () => {
+    expect(movedFields(row({ species: ['c', 'a', 'b'] }, { species: ['c', 'a', 'b', 'd'] }), el({ species: ['c', 'a', 'b'] }))).toEqual([]);
+  });
+
+  it('a repeat dropped in its first place is the same list; one dropped elsewhere moved the order', () => {
+    expect(movedFields(row({ species: ['c', 'a', 'c', 'b'] }, { species: ['d'] }), el({ species: ['c', 'a', 'b'] }))).toEqual([]);
+    expect(movedFields(row({ species: ['c', 'a', 'c', 'b'] }, { species: ['d'] }), el({ species: ['a', 'c', 'b'] }))).toEqual(['species']);
+  });
+
   it('my send landed, its repeat dropped by keel: no field moved', () => {
     expect(movedFields(row({ characters: ['a', 'a', 'c'] }, { characters: ['a', 'a', 'b', 'c'] }), el({ characters: ['a', 'b', 'c'] }))).toEqual([]);
   });
