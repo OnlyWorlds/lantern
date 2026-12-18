@@ -1,5 +1,7 @@
-// DOM helpers. World text is a stranger's text: it only ever enters the page as textContent,
-// never through innerHTML. The one innerHTML in the app is icons.ts, which holds our own SVG.
+// DOM helpers. World text is a stranger's text: it enters the page as textContent, never through
+// innerHTML, but for one place: a text field's Markdown, drawn by the SDK's markdownToHtml
+// (markdown.ts), which writes no raw HTML and fetches no picture. The other innerHTML is icons.ts,
+// which holds our own SVG.
 
 type Child = Node | string | number | null | undefined | false | Child[];
 type Attrs = Record<string, string | number | boolean | null | undefined | EventListener>;
