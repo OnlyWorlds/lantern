@@ -1,6 +1,7 @@
 // Inside a world: its home (find, the types), a type's list, an element's page.
 import { type OwElement, type OwFileRow } from '@onlyworlds/sdk';
 import { newestFirst } from '../when';
+import { drawnBlock, drawsField, type DrawLinks } from '../markdown';
 import { fileLine } from '../files';
 import { h, plural } from '../dom';
 import { icon, typeIcon } from '../icons';
@@ -733,7 +734,20 @@ function valueNode(s: WorldSession, type: string, field: string, v: unknown): No
   const cal = typeof v === 'number' && Number.isInteger(v) && isDateField(field) ? s.calendar() : null;
   const named = cal ? dateText(v as number, undefined, cal) : '';
   if (named && named !== String(v)) return h('span', { 'data-part': 'calendar-date' }, named, h('span', { class: 'muted small' }, ` · ${v}`));
+  // A text field may hold Markdown (the standard): drawn here, plain in its edit box.
+  if (typeof v === 'string' && drawsField(type, field)) return drawnBlock(v, linksOf(s));
   return document.createTextNode(String(v));
+}
+
+/** This phone's elements for a drawn text's links: one it holds leads to its page. */
+function linksOf(s: WorldSession): DrawLinks {
+  return {
+    nameOf: (id) => {
+      const t = s.get(id);
+      return t ? elName(t) : null;
+    },
+    hrefOf: (id) => `#/w/${s.id}/e/${id}`,
+  };
 }
 
 /** `fill`: just made from Catch, so its empty fields show at once, ready to fill in (Titus, 2026-10-12). */
@@ -864,8 +878,14 @@ export function elementView(s: WorldSession, id: string, fill = false): View {
     }
 
     const desc = typeof el.description === 'string' && el.description.trim() ? el.description : '';
+    // Drawn as the standard's Markdown (src/markdown.ts); a tap on a drawn link follows it, a tap elsewhere edits.
     const descNode = desc
-      ? tapRow('description', h('p', { class: 'prose' }, desc, wait('description')))
+      ? tapRow('description', (() => {
+        const block = drawnBlock(desc, linksOf(s), 'prose');
+        const w = wait('description');
+        if (w) block.append(w);
+        return block;
+      })())
       : null;
 
     const shown = fieldsShown();

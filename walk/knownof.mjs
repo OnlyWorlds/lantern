@@ -86,7 +86,7 @@ async function walk(engine, deviceName, tag) {
   await page.waitForTimeout(400);
   const ana = page.locator('[data-screen="element"]');
   check(tag, (await ana.locator('h1').innerText()).startsWith('Ana'), 'the name heads the page');
-  check(tag, (await ana.locator('p.prose').innerText()) === 'Sells mules.', 'the description shows');
+  check(tag, (await ana.locator('.prose').innerText()) === 'Sells mules.', 'the description shows');
   const line = ana.locator('[data-part="known-of"]');
   check(tag, (await line.count()) === 1 && (await line.innerText()) === 'Known of: you know only what anyone could see of Ana.', 'the known-of line says so');
   const fields = await ana.locator('.frow[data-field]').evaluateAll((rs) => rs.map((r) => `${r.getAttribute('data-field')}=${r.querySelector('.v')?.textContent}:${r.getAttribute('role') ?? 'plain'}`));
