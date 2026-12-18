@@ -20,7 +20,11 @@ const check = (tag, ok, what) => {
 const WID = '0aaa0000-0000-4000-8000-0000000000ab';
 const TOR = '0ccc0000-0000-4000-8000-0000000000cc';
 const ANA = '0ccc0000-0000-4000-8000-0000000000ad';
+const CATO = '0ccc0000-0000-4000-8000-0000000000ca';
 const GONE = '0ccc0000-0000-4000-8000-0000000000ee';
+// Images nested thousands deep: the renderer threw on them before the SDK's 4.269.0, and the page that drew it stopped.
+const DEEP = 12000;
+const nested = '!['.repeat(DEEP) + 'far down' + '](https://evil.example/n)'.repeat(DEEP);
 const KEY = 'ow_r_' + 'q'.repeat(30);
 const description = [
   '## The ferry',
@@ -38,6 +42,7 @@ const description = [
 const stamp = { created_at: '2026-10-20T10:00:00Z', updated_at: '2026-10-20T10:00:00Z', created_by: null, changed_by: null, changed_via: null };
 const TOR_EL = { id: TOR, type: 'character', name: 'Tor', description, supertype: '', subtype: '', image_url: '', physicality: '*Broad*', friends: [ANA], species: [], change_seq: 2, ...stamp };
 const ANA_EL = { id: ANA, type: 'character', name: 'Ana', description: 'Sells mules.', supertype: '', subtype: '', image_url: '', friends: [], species: [], change_seq: 1, ...stamp };
+const CATO_EL = { id: CATO, type: 'character', name: 'Cato', description: nested, supertype: '', subtype: '', image_url: '', physicality: '*Tall*', friends: [], species: [], change_seq: 3, ...stamp };
 
 async function walk(engine, deviceName, tag) {
   const browser = await engine.launch();
@@ -65,12 +70,12 @@ async function walk(engine, deviceName, tag) {
     if (path === '/world') return json(200, { id: WID, name: 'The Reach', description: 'Salt and debts.' });
     if (path === '/me') return json(200, { kind: 'player', role: 'guest', character: TOR, scope: 'read' });
     if (path === '/changes') {
-      const changes = [ANA_EL, TOR_EL].map((e) => ({ op: 'upsert', id: e.id, type: e.type, element: e, change_seq: e.change_seq }));
-      return json(200, { cursor: '2:ffffffff:1', changes, has_more: false, head: 2, epoch: 1, epoch_reason: 'view' });
+      const changes = [ANA_EL, TOR_EL, CATO_EL].map((e) => ({ op: 'upsert', id: e.id, type: e.type, element: e, change_seq: e.change_seq }));
+      return json(200, { cursor: '3:ffffffff:1', changes, has_more: false, head: 3, epoch: 1, epoch_reason: 'view' });
     }
     if (/\/files$/.test(path)) return json(200, { results: [] });
     const one = path.match(/^\/character\/([^/]+)$/);
-    const held = one && [TOR_EL, ANA_EL].find((e) => e.id === one[1]);
+    const held = one && [TOR_EL, ANA_EL, CATO_EL].find((e) => e.id === one[1]);
     if (held) return json(200, { ...held, doors: null });
     return json(404, { error: { code: 'not_found', message: 'not_found' } });
   });
@@ -105,6 +110,14 @@ async function walk(engine, deviceName, tag) {
   await tor.locator('.prose a', { hasText: 'Ana' }).tap();
   await page.waitForSelector(`[data-screen="element"][data-id="${ANA}"] h1`, { timeout: 5000 }).catch(() => {});
   check(tag, (await page.locator('[data-screen="element"] h1').first().innerText()).startsWith('Ana'), 'a tap on the drawn link opens Ana');
+  await page.evaluate((to) => { location.hash = to; }, `#/w/${WID}/e/${CATO}`);
+  await page.waitForSelector(`[data-screen="element"][data-id="${CATO}"] h1`, { timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(400);
+  const deep = await page.evaluate(() => {
+    const el = document.querySelector('[data-screen="element"]');
+    return { name: el?.querySelector('h1')?.textContent ?? '', prose: el?.querySelector('.prose')?.textContent.length ?? 0, em: el?.querySelector('.frow[data-field="physicality"] .v em')?.textContent ?? '' };
+  });
+  check(tag, deep.name.startsWith('Cato') && deep.prose > 0 && deep.em === 'Tall', `a text with images nested thousands deep is drawn, and the page around it stands: ${JSON.stringify(deep)}`);
   check(tag, (await page.evaluate(() => window.__ran)) === undefined, 'the script never ran');
   check(tag, away.length === 0, `no picture asked for (${away.join(' ') || 'none'})`);
   check(tag, errors.length === 0, `no errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
