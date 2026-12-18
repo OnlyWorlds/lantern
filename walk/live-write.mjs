@@ -39,6 +39,13 @@ const ctx = await browser.newContext({ ...devices['Pixel 7'] });
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
+// The photo's upload ticket, as the page sent it and keel answered (SDK 4.256.7 on names the tool there too).
+const tickets = [];
+page.on('requestfinished', async (r) => {
+  if (r.method() !== 'POST' || !/\/media\/ticket\/?$/.test(new URL(r.url()).pathname)) return;
+  const res = await r.response();
+  tickets.push({ client: (await r.allHeaders())['x-ow-client'] ?? null, status: res?.status() ?? null });
+});
 let n = 0;
 const shot = (name) => page.screenshot({ path: `${OUT}/live-${String(++n).padStart(2, '0')}-${name}.png` });
 const elementId = () => page.evaluate(() => location.hash.match(/\/e\/([^/?]+)/)?.[1]);
@@ -155,6 +162,11 @@ try {
   }, 'the photo reaches the edge and the element', 40000);
   images.add(withPhoto.image_url);
   check(/^https:\/\/media\.onlyworlds\.com\//.test(withPhoto.image_url), `the photo landed: ${withPhoto.name}, ${withPhoto.image_url.split('/').pop()}`);
+  // keel's ticket names Lantern too, through the browser's preflight (EXPECT_CLIENT as above; 'none' before SDK 4.256.7).
+  if (process.env.EXPECT_CLIENT) {
+    const want = process.env.EXPECT_CLIENT === 'none' ? null : process.env.EXPECT_CLIENT;
+    check(tickets.length > 0 && tickets.every((t) => t.client === want && t.status >= 200 && t.status < 300), `the upload ticket: ${JSON.stringify(tickets)} (expected ${want}, answered 2xx)`);
+  }
   await page.waitForTimeout(1500);
   await shot('photo-element');
 
