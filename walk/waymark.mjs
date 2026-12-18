@@ -131,7 +131,7 @@ async function walk(engine, deviceName, tag) {
   check(tag, await isOpen(), 'a world change while it is open leaves it open');
   check(tag, await titleBefore.evaluate((n) => n.isConnected), 'the home was not redrawn under it');
   // "You are here": closes, goes nowhere.
-  await page.locator('.ow-waymark__row[data-here]').tap();
+  await page.locator('.ow-waymark__row[data-ow-here]').tap();
   await page.waitForTimeout(500);
   check(tag, !(await isOpen()), '"You are here" closes the fan-out');
   check(tag, page.url() === hrefBefore, '"You are here" leaves the address as it was');
@@ -204,7 +204,7 @@ async function walk(engine, deviceName, tag) {
   await ctx.setOffline(true);
   await elMark.tap();
   await page.waitForTimeout(300);
-  const site = page.locator('.ow-waymark__row[data-opener="onlyworlds"]');
+  const site = page.locator('.ow-waymark__row[data-ow-opener="onlyworlds"]');
   const siteText = await site.textContent();
   check(tag, /Needs a connection/.test(siteText ?? '') && (await site.getAttribute('href')) === null, `offline: onlyworlds.com needs a connection and leads nowhere (${siteText})`);
   const offUrl = page.url();
@@ -261,7 +261,7 @@ async function walk(engine, deviceName, tag) {
   check(tag, (await page.locator('.ow-waymark__door').count()) === 0, 'the public face shows no last door');
   // SDK 4.130.0: a reader with no account sees Lantern's own row, and Atlas greyed as needing an account,
   // opening nothing (red on a build before it: both rows were left out for the public).
-  check(tag, (await page.locator('.ow-waymark__row[data-here]').count()) === 1, 'the public face: Lantern\'s own row, "You are here"');
+  check(tag, (await page.locator('.ow-waymark__row[data-ow-here]').count()) === 1, 'the public face: Lantern\'s own row, "You are here"');
   // SDK 4.133.1: a tool whose row opens a public world with nothing signed in (`opens_public`) is a live
   // row for the public reader; Atlas opens a public world with no account since 1.123.0, so its row is
   // live, linked to this world (red on a build before 4.133.1, where it read "Needs an account").

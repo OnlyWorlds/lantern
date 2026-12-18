@@ -132,8 +132,8 @@ const screen = async () => (await p.locator('main').first().innerText().catch(()
 const pop = p.locator('.ow-waymark__pop:not([hidden])');
 const isOpen = () => p.evaluate(() => !!document.querySelector('.ow-waymark__mark[aria-expanded="true"]'));
 const rowLabels = () => p.locator('.ow-waymark__pop:not([hidden]) .ow-waymark__row .ow-waymark__label').allTextContents();
-const siteRow = pop.locator('a[data-opener="onlyworlds"]');
-const hereRow = pop.locator('[data-here]');
+const siteRow = pop.locator('a[data-ow-opener="onlyworlds"]');
+const hereRow = pop.locator('[data-ow-here]');
 const copyRow = pop.locator('.ow-waymark__row', { hasText: 'Copy link' });
 const WANT_ROWS = ['onlyworlds.com', 'Atlas', 'Lantern', 'Copy link'];
 

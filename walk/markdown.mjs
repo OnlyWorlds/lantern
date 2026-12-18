@@ -32,6 +32,8 @@ const description = [
   `- fears [the other](ow://character/${GONE})`,
   '',
   '<script>window.__ran = 1</script> <b>raw</b> ![his face](https://evil.example/face.png)',
+  '',
+  'Also [](https://evil.example/rope).',
 ].join('\n');
 const stamp = { created_at: '2026-10-20T10:00:00Z', updated_at: '2026-10-20T10:00:00Z', created_by: null, changed_by: null, changed_via: null };
 const TOR_EL = { id: TOR, type: 'character', name: 'Tor', description, supertype: '', subtype: '', image_url: '', physicality: '*Broad*', friends: [ANA], species: [], change_seq: 2, ...stamp };
@@ -94,6 +96,9 @@ async function walk(engine, deviceName, tag) {
   check(tag, !!ana && ana[1] === `#/w/${WID}/e/${ANA}` && ana[2] === 'Ana', `a link to Ana leads to her page, her name in the title: ${JSON.stringify(read.links)}`);
   check(tag, read.lis[1] === 'fears the other' && !read.links.some((l) => l[0] === 'the other'), `a link to an element not here is its label: ${JSON.stringify(read.lis)}`);
   check(tag, read.scripts === 0 && read.imgs === 0 && read.bold === 0 && read.text.includes('<script>') && read.links.some((l) => l[0] === 'his face'), 'raw HTML stays text, the picture is its alt text as a link');
+  // A web link with no words reads as its address (the SDK's rule since 4.264.0), never an empty link.
+  const bare = read.links.find((l) => l[1] === 'https://evil.example/rope');
+  check(tag, !!bare && bare[0] === 'https://evil.example/rope', `a web link with no words reads as its address: ${JSON.stringify(bare)}`);
   const phys = await tor.locator('.frow[data-field="physicality"] .v').innerHTML();
   check(tag, phys.includes('<em>Broad</em>'), `a short field is drawn too: ${phys}`);
   await shot('tor');
