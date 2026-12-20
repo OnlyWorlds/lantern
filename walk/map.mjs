@@ -7,6 +7,7 @@ const VIEWPORT_KEY = /Viewport argument key "interactive-widget" not recognized/
 import { chromium, webkit, devices } from 'playwright';
 import { mkdirSync } from 'node:fs';
 import { writeWorldFile } from '@onlyworlds/sdk';
+import { pickDemoMap } from './demo-map.mjs';
 
 const BASE = process.env.LANTERN_URL ?? 'http://localhost:5181';
 const API = 'https://www.onlyworlds.com/api/v2';
@@ -28,7 +29,7 @@ async function list(type) {
 
 // What the walk expects, read from keel itself, not written into the walk.
 const [maps, pins, markers] = await Promise.all([list('map'), list('pin'), list('marker')]);
-const overview = maps.find((m) => m.name === 'MoppetopiaMap');
+const overview = pickDemoMap(maps, pins);
 const placed = pins.find((p) => p.map === overview.id && p.element_id);
 const placedEl = (await list(placed.element_type)).find((e) => e.id === placed.element_id);
 const pinsOn = pins.filter((p) => p.map === overview.id).length;
@@ -57,11 +58,11 @@ async function walk(engine, deviceName, tag) {
   await page.goto(`${BASE}/#/w/${worldId}/e/${placedEl.id}`);
   await page.waitForSelector('[data-screen="element"] .el-head');
   const links = await page.locator('.map-links a').allInnerTexts();
-  check(tag, links.length >= 1 && links.some((t) => /Show on map|On MoppetopiaMap/.test(t)), `the element page offers the map: ${JSON.stringify(links)}`);
+  check(tag, links.length >= 1 && links.some((t) => t.includes('Show on map') || t.includes(`On ${overview.name}`)), `the element page offers the map: ${JSON.stringify(links)}`);
   await shot('element');
 
   // 2. Show on map: the picture, the pins, the zones, centred on this pin
-  const link = page.locator('.map-links a', { hasText: links.length > 1 ? 'MoppetopiaMap' : 'Show on map' });
+  const link = page.locator('.map-links a', { hasText: links.length > 1 ? overview.name : 'Show on map' });
   await link.tap();
   await page.waitForSelector('[data-screen="map"] .leaflet-image-layer', { timeout: 20000 });
   await page.waitForFunction(() => document.querySelector('.leaflet-image-layer')?.complete && document.querySelector('.leaflet-image-layer').naturalWidth > 0, null, { timeout: 20000 });
@@ -107,11 +108,21 @@ async function walk(engine, deviceName, tag) {
   // 3. A tap on empty water closes the card: a point clear of every drawn pin and zone by a
   // finger (zones answer taps now, so "empty" is measured, not assumed).
   const box = await page.locator('.map-box').boundingBox();
+  // Measured by what is under each point of a finger's reach, not by a path's box: a zone's box
+  // can cover the whole view while its shape leaves water (the demo's Space Map).
   const empty = await page.evaluate(() => {
-    const rects = [...document.querySelectorAll('.leaflet-overlay-pane path')].map((p) => p.getBoundingClientRect());
+    const map = document.querySelector('.map-box');
+    const clear = (x, y) => {
+      const el = document.elementFromPoint(x, y);
+      return !!el && map.contains(el) && !el.closest('.leaflet-interactive, .leaflet-marker-icon, .leaflet-control, .map-card');
+    };
+    const reach = (x, y) => {
+      for (let dy = -30; dy <= 30; dy += 10) for (let dx = -30; dx <= 30; dx += 10) if (!clear(x + dx, y + dy)) return false;
+      return true;
+    };
     for (let y = innerHeight - 160; y > 90; y -= 20)
-      for (let x = 12; x < innerWidth - 12; x += 20)
-        if (rects.every((r) => x < r.left - 30 || x > r.right + 30 || y < r.top - 30 || y > r.bottom + 30)) return { x, y };
+      for (let x = 42; x < innerWidth - 42; x += 20)
+        if (reach(x, y)) return { x, y };
     return null;
   });
   check(tag, !!empty, `an empty point is on screen (${JSON.stringify(empty)})`);

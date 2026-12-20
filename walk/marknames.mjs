@@ -1,5 +1,5 @@
 // A name says proposed or hidden wherever it shows without its row (the hidden-elements gate's F3), both engines.
-// The demo world on this phone: the element a MoppetopiaMap pin places marked hidden, an element that
+// The demo world on this phone: the element a pin on its main map places marked hidden, an element that
 // links to it marked proposed, a Collective marked hidden, as keel serves the marks to a keeper.
 // 1. The linking element's page: the link chip to the hidden one says "· hidden".
 // 2. The hidden one's page: Linked from's chip for the proposed one says "· proposed".
@@ -16,6 +16,7 @@ import './guard.mjs';
 import { chromium, webkit, devices } from 'playwright';
 import { mkdirSync } from 'node:fs';
 import { writeWorldFile } from '@onlyworlds/sdk';
+import { pickDemoMap } from './demo-map.mjs';
 
 const VIEWPORT_KEY = /Viewport argument key "interactive-widget" not recognized/;
 const BASE = process.env.LANTERN_URL ?? 'http://localhost:5181';
@@ -37,7 +38,7 @@ async function list(type) {
 
 // What the walk expects, read from keel itself (as walk/map.mjs does).
 const [maps, pins] = await Promise.all([list('map'), list('pin')]);
-const overview = maps.find((m) => m.name === 'MoppetopiaMap');
+const overview = pickDemoMap(maps, pins);
 const placed = pins.find((p) => p.map === overview.id && p.element_id);
 const placedId = placed.element_id;
 
