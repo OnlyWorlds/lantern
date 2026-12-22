@@ -1,5 +1,6 @@
 // The phone's store: IndexedDB, one app database (the world list and settings) and one
 // database per world (its elements as the API returned them, and the outbox).
+import { onPhoneAgain } from './onphone';
 import type { OwElement, OwKeyKind } from '@onlyworlds/sdk';
 
 export type WorldKind = 'online' | 'local' | 'demo';
@@ -245,6 +246,7 @@ export async function putWorldRecord(w: WorldRecord): Promise<void> {
   const t = db.transaction('worlds', 'readwrite');
   t.objectStore('worlds').put(w);
   await done(t);
+  onPhoneAgain(w.id);
 }
 
 /**

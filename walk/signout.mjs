@@ -85,6 +85,9 @@ async function walk(engine, tag) {
     [MINE, LENT],
   );
 
+  // What the phone keeps beside its database: words not yet kept, a sort's answer. The lent world's stay.
+  await page.evaluate(([mine, lent]) => { for (const id of [mine, lent]) for (const w of ['draft', 'sort', 'notes', 'calendar']) localStorage.setItem(`lantern-${w}-${id}`, JSON.stringify(`the heir is alive, ${w}`)); }, [MINE, LENT]);
+
   await page.goto(`${BASE}/#/settings`);
   const btn = page.locator('[data-action=sign-out-remove]');
   await btn.waitFor();
@@ -109,6 +112,8 @@ async function walk(engine, tag) {
   check(tag, JSON.stringify(left) === JSON.stringify({ worlds: ['Lent world'], token: null }), `signed out, the account's world gone, the lent one kept (${JSON.stringify(left)})`);
   const gone = await page.evaluate((id) => indexedDB.databases?.().then((ds) => ds.some((d) => d.name === `lantern-world-${id}`)) ?? 'unknown', MINE);
   check(tag, gone === false || gone === 'unknown', `its copy and outbox are gone too (${gone})`);
+  const words = await page.evaluate(() => Object.keys(localStorage).filter((k) => /^lantern-(draft|sort|notes|calendar)-/.test(k)).sort());
+  check(tag, words.length === 4 && words.every((k) => k.endsWith(LENT)), `nothing typed or sorted there is left on the phone, the lent world's is (${JSON.stringify(words)})`);
   check(
     tag,
     JSON.stringify(keyDeletes) === JSON.stringify([`/account/worlds/${MINE}/keys/0f0f0f0f-0000-4000-8000-00000000c0de`]),

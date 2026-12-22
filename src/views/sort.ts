@@ -21,6 +21,7 @@ import type { WorldSession } from '../world';
 import type { View } from './world';
 import { heldBackSortLine } from '../hidden';
 import { afterPress } from '../press';
+import { takenOff } from '../onphone';
 
 /** A card's state: ticked, a make's edits, an ask's pick. */
 interface RowState {
@@ -77,6 +78,7 @@ const refusals = new Map<string, { text: string; token: string | undefined; ownK
 const writingRun = new Map<string, Promise<void>>();
 /** False when the phone would not keep it: a reload then loses this sort; the notes stay in Unsorted. */
 function writeKept(worldId: string, k: Kept | null): boolean {
+  if (k && takenOff(worldId)) return false;
   try {
     if (k) localStorage.setItem(keepKey(worldId), JSON.stringify(k));
     else localStorage.removeItem(keepKey(worldId));

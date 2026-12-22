@@ -191,7 +191,7 @@ function shareSheet(s: WorldSession, n: Note, party: OwElement, circles: OwEleme
       h(
         'p',
         { class: 'muted small', style: 'margin:0' },
-        `${me ? elName(me) : `Your ${typeLabel('character')}`} tells it. Everyone whose ${typeLabel('character')} is in ${elName(party)} sees it, and so does your game master. It stays in My notes too.`,
+        `${me ? elName(me) : `Your ${typeLabel('character')}`} tells it. Everyone whose ${typeLabel('character')} is in ${elName(party)} sees it, and so does your game master. So does anyone who can read the whole world: its co-builders and contributors, and everyone if the world is public. It stays in My notes too.`,
       ),
       pin
         ? h(

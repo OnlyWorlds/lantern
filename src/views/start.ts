@@ -21,6 +21,7 @@ import {
 import type { RevokeOutcome } from '../revoke';
 import { forgetSession } from '../world';
 import { setPin } from '../pin';
+import { forgetOnPhone } from '../onphone';
 import { afterSignInHash } from '../opendoor';
 import { SIGNUP_URL } from '../invite';
 import { uuid7 } from '../uuid7';
@@ -398,8 +399,13 @@ function saveCopyButton(rec: db.WorldRecord): HTMLElement {
       const elements = await db.allElements(rec.id);
       const kept = [...(await db.getRecords(rec.id)), ...(await db.getMedia(rec.id))];
       const made = worldCopy(rec, elements, kept);
-      if (made.question) privateRecordsSheet(made.question, made.bytes && { bytes: made.bytes, name: made.name }, () => worldCopy(rec, elements, kept, true), rec.id);
-      else if (made.bytes) await handOver(rec.id, made.bytes, made.name);
+      const save = async () => {
+        if (made.question) privateRecordsSheet(made.question, made.bytes && { bytes: made.bytes, name: made.name }, () => worldCopy(rec, elements, kept, true), rec.id);
+        else if (made.bytes) await handOver(rec.id, made.bytes, made.name);
+      };
+      const hidden = elements.filter((e) => e.hidden === true).length;
+      if (hidden) hiddenInCopySheet(hidden, save);
+      else await save();
     } catch (e) {
       if (e instanceof CopyRefused) toast(e.message);
       else if ((e as Error).name !== 'AbortError') toast(errorText(e));
@@ -417,6 +423,30 @@ async function handOver(id: string, bytes: Uint8Array, name: string): Promise<vo
     if (!(e instanceof db.StoreRefused)) throw e;
   });
   toast(how === 'shared' ? 'Copy handed over.' : `Saved ${name}.`);
+}
+
+/** Said before a copy with hidden elements leaves the phone: the file holds them, only marked. */
+function hiddenInCopySheet(n: number, save: () => Promise<void>): void {
+  const title = `This copy holds ${plural(n, 'hidden element')}`;
+  sheet((close) => {
+    const yes = h('button', { class: 'btn btn-standard', type: 'button', 'data-hidden': 'save' }, 'Save the copy');
+    yes.addEventListener('click', async () => {
+      close();
+      try {
+        await save();
+      } catch (e) {
+        if (e instanceof CopyRefused) toast(e.message);
+        else if ((e as Error).name !== 'AbortError') toast(errorText(e));
+      }
+    });
+    const no = h('button', { class: 'btn', type: 'button', 'data-hidden': 'cancel' }, 'Cancel');
+    no.addEventListener('click', () => close());
+    return [
+      h('h2', null, title),
+      h('p', { class: 'dim', style: 'margin:0' }, `${n === 1 ? 'It is' : 'They are'} marked hidden in the file, but whoever opens it can read ${n === 1 ? 'it' : 'them'}. Keep this copy for yourself.`),
+      h('div', { class: 'row-gap' }, no, yes),
+    ];
+  }, title);
 }
 
 /**
@@ -826,13 +856,7 @@ export async function removeWorldFromPhone(id: string): Promise<void> {
   forgetSession(id);
   // A world opened with a key takes its own PIN with it; your account's PIN stays for your other worlds.
   setPin({ id }, undefined);
-  // The phone's own lists for it go too: a shared phone keeps nothing of a removed world.
-  for (const k of [`lantern-tonight-${id}`, `lantern-recent-${id}`, `lantern-given-${id}`, `lantern-notes-${id}`]) {
-    try {
-      localStorage.removeItem(k);
-    } catch {
-      /* storage refused: the lists name a world no longer here, and show nothing */
-    }
-  }
+  // Everything else the phone keeps for it goes too: a shared phone keeps nothing of a removed world.
+  forgetOnPhone(id);
   await db.removeWorld(id);
 }
