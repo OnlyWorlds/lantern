@@ -108,7 +108,7 @@ async function walk(engine, deviceName, tag) {
   await sheet.waitFor();
   check(tag, /You are a contributor in Temper walk/.test(await sheet.innerText()), 'the sheet names the role and the world');
   check(tag, (await page.locator('.toast').count()) === 0, 'the opening line steps aside for the sheet');
-  check(tag, (await sheet.getByRole('link', { name: 'Open Account settings' }).getAttribute('href')) === 'https://www.onlyworlds.com/account/settings', 'Account settings is a link to the right page');
+  check(tag, (await sheet.getByRole('link', { name: 'Open Account settings' }).getAttribute('href')) === 'https://www.onlyworlds.com/account/settings#pin', 'Account settings is a link to the right page');
   await page.screenshot({ path: `${OUT}/nopin-${tag}-02-sheet.png` });
   await sheet.getByRole('button', { name: 'I set my PIN: try again' }).tap();
   await page.waitForFunction(() => document.querySelector('[role=dialog] .error')?.textContent, null, { timeout: 8000 });
