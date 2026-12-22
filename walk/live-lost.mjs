@@ -1,14 +1,17 @@
 // Put it online after a lost answer, read live on keel. The walk lets Lantern's send reach keel and drops
 // keel's answer before the page sees it (route.fetch, then abort), as a phone losing signal mid-send does.
-//   A. A world file put online, its hand-over's answer lost: the retry asks keel which world this put's key
-//      made (GET /account/worlds/made?key=) and finishes there without sending the hand-over again.
+//   A. A world file put online, its hand-over's answer lost, then the phone signed out and in again: no store
+//      on the phone holds the PIN while the put waits, before the sign-out or after it. The retry asks keel
+//      which world this put's key made (GET /account/worlds/made?key=) and finishes there without sending the
+//      hand-over again.
 //   B. A world file of the account's own online world (a throwaway made by this walk, keyless as a hand-over
 //      leaves it), its refusal's answer lost: the retry writes nothing to that world (no key minted there, no
 //      settings, no elements) and says where to look.
 // Signed in as crew-walk-b. Every world and token this run makes is recorded from keel's own answer and
 // taken back by id in teardown (a world deleted on the site by its recorded id and this run's name).
 // The control is the live build before (2d0b2a1): it sends the hand-over twice in A, and in B mints a key in
-// the original world and writes the file's copy over it, so it must FAIL at those checks.
+// the original world and writes the file's copy over it, so it must FAIL at those checks. For the PIN the
+// control is ce60693, which kept the unanswered request whole.
 // Secrets are never printed.
 // Run from tools/lantern:
 //   CREW_WALK_<X>_*=… [SERVE_DIST=dist] node walk/live-lost.mjs [url] [chromium|webkit] [tag]
@@ -188,6 +191,29 @@ async function openAndPut(file, name, fileName) {
   await group.getByRole('button', { name: 'Put it online' }).tap();
   await p.locator('.sheet input[aria-label="PIN"]').fill(pin);
 }
+/** Where the PIN sits on the phone, by store and never by value: localStorage, sessionStorage and every IndexedDB store. */
+const pinPlaces = () => p.evaluate(async (secret) => {
+  const holds = (v) => new RegExp(`(\\\\*)"${secret}\\1"`).test(JSON.stringify(v) ?? '');
+  const places = [];
+  let read = 0;
+  let waiting = 0;
+  for (const [what, st] of [['localStorage', localStorage], ['sessionStorage', sessionStorage]]) {
+    for (let i = 0; i < st.length; i++) { read++; if (holds(st.getItem(st.key(i))) || st.getItem(st.key(i)) === secret) places.push(`${what} ${st.key(i)}`); }
+  }
+  const ask = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  for (const { name } of await indexedDB.databases()) {
+    const d = await ask(indexedDB.open(name));
+    for (const s of [...d.objectStoreNames]) {
+      for (const v of await ask(d.transaction(s).objectStore(s).getAll())) {
+        read++;
+        if (v?.pendingOnline?.sentBody) waiting++;
+        if (holds(v)) places.push(`${name} ${s}`);
+      }
+    }
+    d.close();
+  }
+  return { places, read, waiting };
+}, pin);
 const submit = () => p.locator('.sheet button[type="submit"]').tap();
 
 try {
@@ -212,11 +238,14 @@ try {
   const ORIG = ogj.world.id;
 
   // Lantern's own sign-in.
-  await p.goto(new URL('/#/signin', url).href);
-  await p.getByLabel('Email or username').fill(login);
-  await p.getByLabel('Password').fill(password);
-  await p.getByRole('button', { name: 'Sign in', exact: true }).tap();
-  need(await p.waitForURL(/#\/(worlds|join)/, { timeout: 30000 }).then(() => true, () => false), `Lantern's sign-in lands (${await screen()})`);
+  const signInHere = async (what) => {
+    await p.goto(new URL('/#/signin', url).href);
+    await p.getByLabel('Email or username').fill(login);
+    await p.getByLabel('Password').fill(password);
+    await p.getByRole('button', { name: 'Sign in', exact: true }).tap();
+    need(await p.waitForURL(/#\/(worlds|join)/, { timeout: 30000 }).then(() => true, () => false), `${what} lands (${await screen()})`);
+  };
+  await signInHere("Lantern's sign-in");
 
   // ---- A. The hand-over's answer lost ----
   await openAndPut(fileA, LOST_NAME, 'lost.owworld');
@@ -227,6 +256,17 @@ try {
   need(gotA()?.status === 201, `A: keel made the world behind the lost answer (${gotA()?.status})`);
   const MADE = gotA().body.world.id;
   const before = sent.filter((s) => s === 'POST /account/worlds/handover').length;
+  const heldAt = await pinPlaces();
+  check(heldAt.read > 0 && heldAt.waiting === 1 && !heldAt.places.length, `A: while the put waits no store holds the PIN (${heldAt.read} values read, ${heldAt.waiting} put waiting; found in: ${heldAt.places.join(', ') || 'none'})`);
+  await p.goto(new URL('/#/settings', url).href);
+  await p.getByRole('button', { name: 'Sign out', exact: true }).tap();
+  need(await p.getByRole('link', { name: 'Sign in to OnlyWorlds' }).waitFor({ timeout: 15000 }).then(() => true, () => false), 'A: the phone signs out');
+  const outAt = await pinPlaces();
+  check(outAt.waiting === 1 && !outAt.places.length, `A: signed out with the put still waiting, no store holds the PIN (found in: ${outAt.places.join(', ') || 'none'})`);
+  await signInHere('A: the second sign-in');
+  await p.goto(new URL('/#/worlds', url).href);
+  await p.locator('.local-group', { hasText: LOST_NAME }).getByRole('button', { name: 'Finish putting it online' }).tap();
+  await p.locator('.sheet input[aria-label="PIN"]').fill(pin);
   await submit();
   const landedA = await p.waitForFunction((w) => location.hash === `#/w/${w}`, MADE, { timeout: 60000 }).then(() => true, () => false);
   await Promise.allSettled(pending);

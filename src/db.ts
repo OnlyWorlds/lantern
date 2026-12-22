@@ -25,8 +25,10 @@ export interface PendingOnlineV2 {
   serverId?: string;
   key?: string;
   keyMint?: { id: string; tail: string };
-  /** The body the last send carried, as sent: a retry after no answer sends it again, byte for byte. */
+  /** The body the last send carried, without its PIN: a retry after no answer sends it again, the PIN typed then put back in its place. */
   sentBody?: string;
+  /** Whether that send carried a PIN. The PIN itself is never kept here (`heldWithoutPin`, src/pin.ts). */
+  sentPin?: boolean;
   /** The phone copy's fingerprint when the put began: it must be the same before the copy goes. */
   copy?: string;
   /** The pictures' /bulk key, and the address each held picture got at the edge. */

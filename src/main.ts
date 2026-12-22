@@ -11,6 +11,7 @@ import './install'; // listens for the browser's install offer from the first mo
 import * as db from './db';
 import { accountToken, SIGNED_IN_SIGNAL } from './account';
 import { applyTheme, checkForUpdate, currentTheme } from './app-state';
+import { forgetHeldPins } from './pin';
 import { openWorld, type WorldSession } from './world';
 import { keyView, newWorldView, settingsView, signingInView, signInView, welcomeView, worldsView } from './views/start';
 import { elementView, homeView, notFound, setBehindReload, typeView, type View } from './views/world';
@@ -48,6 +49,8 @@ const signInLanding: Promise<string> | null = signInReturn
   : null;
 
 applyTheme(currentTheme());
+// A put held by an earlier Lantern kept its PIN: gone at the first start of this one.
+void forgetHeldPins().catch(() => undefined);
 
 const app = document.getElementById('app')!;
 let cleanup: (() => void) | null = null;

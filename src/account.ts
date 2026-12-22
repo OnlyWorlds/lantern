@@ -97,7 +97,7 @@ export async function keepAccount(token: string, who: AccountWho, tokenId?: stri
   const before = await db.kvGet<string>('accountId');
   if (before && before !== who.id) {
     await db.kvSet('accountWorlds', undefined);
-    forgetAccountPin();
+    await forgetAccountPin();
     // The old account's wrong-PIN wait is not this one's.
     await forgetAccountWait();
     for (const w of await db.listWorlds()) {
@@ -213,7 +213,7 @@ export async function signOut(): Promise<{ revoking: Promise<RevokeOutcome> | nu
   await db.kvSet('pendingJoin', undefined);
   await db.kvSet('pendingOpen', undefined);
   await db.kvSet('accountWorlds', undefined);
-  forgetAccountPin();
+  await forgetAccountPin();
   await forgetAccountWait();
   // The account id stays, so the next sign-in can tell whether it is the same account.
   dropHandoffRecord();

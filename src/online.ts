@@ -3,7 +3,7 @@
 // nothing, so an element keel refuses leaves no world behind. That send carries an Idempotency-Key
 // kept on the phone before it goes, so a retry after a lost answer gets the first world back. From
 // that moment the phone copy holds still (read only here) until the put is finished or started over,
-// so a retry sends the very same body. Then a key for this phone, the pictures the phone holds and
+// so a retry sends the very same body, but for the PIN, which is never kept with it. Then a key for this phone, the pictures the phone holds and
 // one atomic /bulk that sets them, the description and the now, a read back, and only when every
 // element, picture and own key came back as sent does the phone-only copy go.
 import { OwApiError, OwV2Client, typeWord, type ElementType } from '@onlyworlds/sdk';
@@ -11,7 +11,7 @@ import { kindFault, kindFaultWords } from './kinds';
 import * as db from './db';
 import { KEPT, accountName, accountToken, deviceName, whoAmI } from './account';
 import { API_BASE, LANTERN_CLIENT_NAME, openWorld, forgetSession, pictureRefusalText } from './world';
-import { ACCOUNT_PIN_HOLDER, setPin } from './pin';
+import { ACCOUNT_PIN_HOLDER, heldWithoutPin, pinPlace, setPin } from './pin';
 import { uuid7 } from './uuid7';
 import { mintKey } from './mints';
 import { moveDraft } from './draft';
@@ -188,16 +188,22 @@ export async function startOver(localId: string): Promise<void> {
  * the world a hand-over or create made, and names that world for as long as it exists, long after the
  * replay is gone; one 404 for a key that made nothing). Never by an element the put sent: a world holding
  * a sent id may be the world a world file was saved from, or one an earlier put left, and is not this put's.
- * None when keel names none, does not answer, or has no such route (a keel before 2026-11-07).
+ * None when keel names none or has no such route (a keel before 2026-11-07), a 404 either way. No answer
+ * is not none: it throws, since a send made on it could make a second world.
  */
 async function madeWorld(acct: OwV2Client, sendKey: string): Promise<string | null> {
   try {
     const r = await acct.request<{ world_id?: string }>('GET', `/account/worlds/made?key=${encodeURIComponent(sendKey)}`);
     return typeof r.world_id === 'string' ? r.world_id : null;
-  } catch {
-    return null;
+  } catch (e) {
+    if (e instanceof OwApiError && e.status === 404) return null;
+    if (e instanceof OwApiError && e.status === 401) throw new OnlineSaid(SIGN_IN_GONE);
+    throw new OnlineSaid(NO_ANSWER);
   }
 }
+
+const SIGN_IN_GONE = "OnlyWorlds no longer takes this phone's sign-in. Sign in again, then finish putting it online.";
+const NO_ANSWER = 'No answer from OnlyWorlds, or it failed partway. Your phone copy is kept and waits; try again in a while.';
 
 /** No answer came, or keel failed after it may have written: the send counts as unanswered. */
 function noAnswer(e: unknown): boolean {
@@ -273,7 +279,7 @@ export async function putOnline(localId: string, pin: string, onStep: (text: str
   if (wait) throw new OnlineSaid(`${tryAfterText(wait)} Your phone copy is kept.`);
   const elements = await db.allElements(localId);
   // A put begun by an earlier Lantern (its world already made, its key known) finishes on its own path.
-  if (rec.pendingOnline && !isV2(rec.pendingOnline)) return finishOld(rec, rec.pendingOnline, elements, pin, onStep);
+  if (rec.pendingOnline && !isV2(rec.pendingOnline)) return finishOld(token, rec, rec.pendingOnline, elements, pin, onStep);
 
   // A stub (keel's known of) is never sent (the folder spec §4.4 rule 3), and the whole elements
   // beside it link to it, so a world holding one (a player's view, saved as a file) does not go
@@ -345,7 +351,8 @@ export async function putOnline(localId: string, pin: string, onStep: (text: str
       // The phone copy holds still from here: an open view reads the record again.
       forgetSession(localId);
     }
-    const p: db.PendingOnlineV2 = pending;
+    // An earlier Lantern kept the PIN in the held body: it goes with the next write of the put.
+    const p: db.PendingOnlineV2 = heldWithoutPin(pending);
     // Whether an earlier send of this put went out and never answered: then this one is its retry.
     let retry = !!p.unanswered;
     const settle = async (patch: Partial<db.PendingOnlineV2> | null) => {
@@ -367,11 +374,13 @@ export async function putOnline(localId: string, pin: string, onStep: (text: str
       if (found) made = { id: found };
     }
     for (let attempt = 0; !made && attempt < 3; attempt++) {
-      // A retry sends the body the unanswered send carried, byte for byte (the maker line or the PIN it
-      // dropped, the PIN it was typed with), so keel's replay recognises it; the PIN typed now is checked
-      // by the writes after.
+      // A retry sends the body the unanswered send carried, byte for byte (without a maker line or a PIN
+      // it had dropped), so keel's replay recognises it. The PIN is the one typed now, last in its place
+      // as `bodyFor` puts it: it is never kept with the put, so no sign-out leaves it behind.
       const body = retry && p.sentBody ? JSON.parse(p.sentBody) : bodyFor();
-      await settle({ unanswered: true, sentBody: JSON.stringify(body) });
+      if (retry && p.sentBody && p.sentPin && withPin) pinPlace(body).pin = withPin;
+      const kept = heldWithoutPin({ ...p, sentBody: JSON.stringify(body), sentPin: false });
+      await settle({ unanswered: true, sentBody: kept.sentBody, sentPin: kept.sentPin });
       try {
         const res = await acct.request<{ id?: string; key?: string; world?: { id: string } }>(
           'POST',
@@ -381,11 +390,17 @@ export async function putOnline(localId: string, pin: string, onStep: (text: str
         made = route === 'handover' ? { id: res.world!.id } : { id: res.id!, key: res.key };
       } catch (e) {
         if (noAnswer(e)) {
-          throw new OnlineSaid('No answer from OnlyWorlds, or it failed partway. Your phone copy is kept and waits; try again in a while.');
+          throw new OnlineSaid(NO_ANSWER);
         }
         const err = e as OwApiError;
-        // The same key with another body: another tab changed what this put sends, or keel no longer holds the world it latched.
+        // The same key with another body: another PIN typed than the send keel took, another tab changed what
+        // this put sends, or keel no longer holds the world it latched. The world it made, if keel names it, is this put's.
         if (err.status === 409 && err.code === 'idempotency_error') {
+          const found = await madeWorld(acct, p.sendKey);
+          if (found) {
+            made = { id: found };
+            break;
+          }
           throw new StartOverOffered(`This try differs from the last one, so OnlyWorlds will not repeat it. ${START_OVER}`);
         }
         if (err.status === 409 && err.code === 'idempotency_in_flight') {
@@ -394,7 +409,7 @@ export async function putOnline(localId: string, pin: string, onStep: (text: str
         // The sign-in and the PIN lock come before anything else, so after a send with no answer they say
         // nothing about whether it landed: the put stays held.
         if (err.status === 401 && err.param !== 'pin') {
-          if (retry) throw new OnlineSaid("OnlyWorlds no longer takes this phone's sign-in. Sign in again, then finish putting it online.");
+          if (retry) throw new OnlineSaid(SIGN_IN_GONE);
           await settle(null);
           throw new OnlineSaid("OnlyWorlds no longer takes this phone's sign-in. Sign in again, then put it online. Nothing was made.");
         }
@@ -417,6 +432,9 @@ export async function putOnline(localId: string, pin: string, onStep: (text: str
         if (err.status === 401 && err.param === 'pin' && retry) {
           throw new OnlineSaid('That PIN does not match your account now. Type your account PIN.');
         }
+        // Digits no account can have as its PIN (0999), typed on the retry of a send that carried others: they say
+        // nothing of that send, which may still land, so the put stays held.
+        if (retry && p.sentPin && err.status === 422 && err.param === 'pin') throw new PinNeeded();
         // Any other answer is one the very same body met the first time too: nothing was made by either
         // send, so the put is let go, or tried once more without what keel refused.
         retry = false;
@@ -453,7 +471,7 @@ export async function putOnline(localId: string, pin: string, onStep: (text: str
 
   // 2. A key for this phone: the hand-over makes none, and a replayed create carries none. Kept across a
   //    sign-out like every key Lantern mints, with its id, so removing the world later takes it back.
-  const p = pending!;
+  const p = heldWithoutPin(pending!);
   if (!p.key) {
     onStep('Making a key for this phone');
     try {
@@ -516,7 +534,7 @@ export async function putOnline(localId: string, pin: string, onStep: (text: str
 
   try {
     await sendSettings(client, rec);
-    return await readBackAndFinish(rec, p.serverId!, p.key, p.keyMint, elements, ownKeys, client, pin, onStep, p.pictures ?? {}, p.copy);
+    return await readBackAndFinish(token, rec, p.serverId!, p.key, p.keyMint, elements, ownKeys, client, pin, onStep, p.pictures ?? {}, p.copy);
   } catch (e) {
     // The phone's key for the world no longer works (removed on the site, or taken back with a sign-out):
     // the next try makes a new one, never a PIN sheet that cannot help.
@@ -568,6 +586,7 @@ function settingsRefused(e: unknown): Error {
  * removed or signed out of here as an ordinary world while the put still holds the copy.
  */
 async function readBackAndFinish(
+  token: string,
   rec: db.WorldRecord,
   serverId: string,
   key: string,
@@ -600,6 +619,11 @@ async function readBackAndFinish(
   }
   await db.putWorldRecord(online);
   try {
+    // Signed out, or in as another, while the put ran: its PIN is not kept for whoever holds the phone now. Read by
+    // the token, which a sign-in writes first; the account's id is written last.
+    if ((await accountToken()) !== token) {
+      throw new OnlineSaid('The world is online, but this phone signed out while it went. Your phone copy is kept: sign in again, then finish putting it online.');
+    }
     setPin(online, pin);
     forgetSession(online.id);
     const s = await openWorld(online.id);
@@ -656,6 +680,7 @@ async function readBackAndFinish(
  * refuses leave that world empty, so Start over is offered with where the empty world is.
  */
 async function finishOld(
+  token: string,
   rec: db.WorldRecord,
   pending: db.PendingOnlineV1,
   elements: Awaited<ReturnType<typeof db.allElements>>,
@@ -691,7 +716,7 @@ async function finishOld(
     }
   }
   await sendSettings(client, rec);
-  return readBackAndFinish(rec, pending.serverId, pending.key, undefined, elements, ownKeys, client, pin, onStep, {});
+  return readBackAndFinish(token, rec, pending.serverId, pending.key, undefined, elements, ownKeys, client, pin, onStep, {});
 }
 
 /** A failure's own words inside a Put it online sentence; the phone's store refusing a write said as one. */

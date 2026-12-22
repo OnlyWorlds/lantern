@@ -25,11 +25,11 @@ describe('the PIN', () => {
     expect(pinFor({ id: 'a', role: 'owner' })).toBe('1234');
   });
 
-  it("is kept on the phone (localStorage), and sign-out clears the account's, not a key world's", () => {
+  it("is kept on the phone (localStorage), and sign-out clears the account's, not a key world's", async () => {
     setPin({ id: 'a', role: 'owner' }, '1234');
     setPin({ id: 'k' }, '5678');
     expect([...store.values()].sort()).toEqual(['1234', '5678']);
-    forgetAccountPin();
+    await forgetAccountPin();
     expect(pinFor({ id: 'a', role: 'owner' })).toBeUndefined();
     expect(pinFor({ id: 'k' })).toBe('5678');
   });

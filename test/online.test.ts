@@ -41,6 +41,10 @@ class FakeAccountKeel {
   loseCreateAnswer = false;
   /** keel since 2026-11-07 (PR 472): GET /account/worlds/made?key= names the world a hand-over or create made under that key, for as long as it exists. Off: keel before it (no route, 404). */
   madeRoute = false;
+  /** The next reads of that route: 'none' answers its 404 (the first send not committed yet), 'down' a 503. */
+  madeNext: ('none' | 'down')[] = [];
+  /** The next POST never reaches keel. */
+  dropNextSend = false;
   /** The worlds made under a key, by route and account (keel keeps a hash on the world). */
   madeBy = new Map<string, string>();
   /** The next hand-over is refused (nothing written) and that answer is lost. */
@@ -121,6 +125,10 @@ class FakeAccountKeel {
     const headers = new Headers(init.headers);
     const path = url.pathname.replace('/api/v2', '').replace(/\/+$/, '');
     const body = typeof init.body === 'string' ? JSON.parse(init.body) : null;
+    if (this.dropNextSend && method === 'POST') {
+      this.dropNextSend = false;
+      throw new TypeError('Failed to fetch');
+    }
     // The web host in front of keel: its own 403 page on a write whose text matches.
     if (this.hostBlock && method !== 'GET' && typeof init.body === 'string' && this.hostBlock.test(init.body)) {
       return new Response('<!DOCTYPE html><html><head><title>Blocked</title></head><body>Sorry, you have been blocked</body></html>', { status: 403, headers: { 'content-type': 'text/html' } });
@@ -283,7 +291,10 @@ class FakeAccountKeel {
       return hit ? this.json(200, { world_id: hit[0], door: `/worlds/${hit[0]}/` }) : this.err(404, 'not_found');
     }
     // keel's made_world: the world this account's key made, in the hand-over's or the create's scope; one 404 otherwise.
-    if (path === '/account/worlds/made' && method === 'GET' && this.madeRoute) {
+    if (path === '/account/worlds/made' && method === 'GET') {
+      const next = this.madeNext.shift();
+      if (next === 'down') return this.err(503, 'server_busy');
+      if (!this.madeRoute || next === 'none') return this.err(404, 'not_found');
       const acct = this.accountOf(headers.get('Authorization'));
       if (!acct) return this.err(401, 'invalid_credentials');
       const k = url.searchParams.get('key') ?? '';
@@ -945,8 +956,9 @@ describe('put it online on the hand-over', () => {
     expect(keel.mints).toHaveLength(1);
   });
 
-  it('a PIN typed differently on the retry: the replay still answers (the body goes as first sent), the wrong PIN is said at the next write, then the right one finishes', async () => {
+  it('a PIN typed differently on the retry: keel names the world this put made, the wrong PIN is said at the next write, then the right one finishes', async () => {
     keel.accountPin = '4321';
+    keel.madeRoute = true;
     const local = await localWorld(ELS);
     keel.loseHandoverAnswer = true;
     await expect(putOnline(local, '4321')).rejects.toThrow(/No answer/);
@@ -1159,5 +1171,239 @@ describe('put it online on the hand-over', () => {
     await db.kvSet('accountName', undefined);
     await startOver(local);
     expect((await db.getWorldRecord(local))?.pendingOnline).toBeUndefined();
+  });
+});
+
+// The PIN lives in one slot, which a sign-out clears. A put held after a lost answer keeps the body it sent, so
+// that body goes without it, and the retry puts the PIN typed then back in its place.
+describe('a held put never keeps the PIN', () => {
+  const PIN = '4321';
+  /** Every value on the phone: localStorage and each IndexedDB store, as text. */
+  async function phone(): Promise<string> {
+    const out: unknown[] = [[...store.entries()]];
+    for (const { name } of await indexedDB.databases()) {
+      const d = await new Promise<IDBDatabase>((res, rej) => {
+        const r = indexedDB.open(name!);
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => rej(r.error);
+      });
+      for (const s of [...d.objectStoreNames]) {
+        out.push(await new Promise((res, rej) => {
+          const r = d.transaction(s).objectStore(s).getAll();
+          r.onsuccess = () => res(r.result);
+          r.onerror = () => rej(r.error);
+        }));
+      }
+      d.close();
+    }
+    return JSON.stringify(out);
+  }
+  /** The PIN as a value of its own, plain or inside a body kept as text. */
+  const holdsPin = (text: string) => /(\\*)"4321\1"/.test(text);
+  const heldOf = async (id: string) => (await db.getWorldRecord(id))!.pendingOnline as { sentBody?: string; sentPin?: boolean; sendKey: string };
+  /** The record as a Lantern before this one left it: the PIN in the body, no word of it beside. */
+  async function asBefore(id: string) {
+    const { sentPin, ...p } = await heldOf(id);
+    expect(sentPin).toBe(true);
+    const body = JSON.parse(p.sentBody!);
+    (body.world ?? body).pin = PIN;
+    await db.updateWorldRecord(id, { pendingOnline: { ...p, sentBody: JSON.stringify(body) } as never });
+    expect(holdsPin(await phone())).toBe(true);
+  }
+  const lose = (els: unknown[]) => {
+    if (els.length) keel.loseHandoverAnswer = true;
+    else keel.loseCreateAnswer = true;
+  };
+
+  for (const [what, els] of [['a world with elements', ELS], ['a world with none', []]] as const) {
+    it(`${what}: an unanswered put leaves no PIN on the phone; signed out and in again, the retry finds its world, no second one`, async () => {
+      const { signOut } = await import('../src/account');
+      keel.accountPin = PIN;
+      keel.madeRoute = true;
+      const local = await localWorld([...els]);
+      lose([...els]);
+      await expect(putOnline(local, PIN)).rejects.toThrow(/No answer/);
+      expect(holdsPin(await phone())).toBe(false);
+      await signOut();
+      expect(holdsPin(await phone())).toBe(false);
+      await expect(putOnline(local, PIN)).rejects.toThrow(/Sign in first/);
+      await db.kvSet('accountToken', 'ow_a_test2');
+      const id = await putOnline(local, PIN);
+      expect(keel.worlds.size).toBe(1);
+      expect(keel.creates).toHaveLength(1);
+      expect(keel.worlds.get(id)!.els.size).toBe(els.length);
+      expect(await db.getWorldRecord(local)).toBeUndefined();
+    });
+
+    it(`${what}, put by an earlier Lantern that kept the PIN: a sign-out takes it, and so does a start; the retry's body is still the one keel took`, async () => {
+      const { signOut } = await import('../src/account');
+      const { forgetHeldPins } = await import('../src/pin');
+      for (const clean of [signOut, forgetHeldPins, null]) {
+        keel = new FakeAccountKeel();
+        globalThis.fetch = keel.fetch as typeof fetch;
+        // Neither the made route nor a second chance: only the replay of the very same bytes finishes this put.
+        keel.accountPin = PIN;
+        const local = await localWorld([...els]);
+        lose([...els]);
+        await expect(putOnline(local, PIN)).rejects.toThrow(/No answer/);
+        await asBefore(local);
+        if (clean) {
+          await clean();
+          expect(holdsPin(await phone())).toBe(false);
+        }
+        await db.kvSet('accountToken', 'ow_a_test');
+        await putOnline(local, PIN);
+        expect(keel.worlds.size).toBe(1);
+        expect(keel.creates).toHaveLength(1);
+        store.clear();
+      }
+    });
+  }
+
+  it('a wrong PIN on a send that never arrived: the right one typed next is the one sent, and the put finishes', async () => {
+    keel.accountPin = PIN;
+    keel.madeRoute = true;
+    const local = await localWorld(ELS);
+    keel.dropNextSend = true;
+    await expect(putOnline(local, '9999')).rejects.toThrow(/No answer/);
+    const id = await putOnline(local, PIN);
+    expect(keel.worlds.size).toBe(1);
+    expect(keel.worlds.get(id)!.els.size).toBe(2);
+  });
+
+  it('a wrong PIN an earlier Lantern kept with a send that never arrived: the one typed now goes in its place', async () => {
+    keel.accountPin = PIN;
+    keel.madeRoute = true;
+    const local = await localWorld(ELS);
+    keel.dropNextSend = true;
+    await expect(putOnline(local, '9999')).rejects.toThrow(/No answer/);
+    const { sentPin: _, ...p } = await heldOf(local);
+    const body = JSON.parse(p.sentBody!);
+    body.world.pin = '9999';
+    await db.updateWorldRecord(local, { pendingOnline: { ...p, sentBody: JSON.stringify(body) } as never });
+    await putOnline(local, PIN);
+    expect(keel.worlds.size).toBe(1);
+  });
+
+  it('another PIN typed while the first send was still landing: keel refuses the changed body, is asked again and names the world', async () => {
+    keel.accountPin = PIN;
+    keel.madeRoute = true;
+    const local = await localWorld(ELS);
+    keel.loseHandoverAnswer = true;
+    await expect(putOnline(local, PIN)).rejects.toThrow(/No answer/);
+    keel.madeNext = ['none'];
+    expect(await putOnline(local, '9999').catch((x) => x)).toMatchObject({ status: 401, param: 'API-Pin' });
+    await putOnline(local, PIN);
+    expect(keel.worlds.size).toBe(1);
+    expect(keel.handovers).toHaveLength(1);
+  });
+
+  for (const [what, els] of [['a world with elements', ELS], ['a world with none', []]] as const) {
+    it(`${what}, the account's first: digits no PIN can be, typed while the first send is still landing, never let go of the put (the gate's S1)`, async () => {
+      keel.madeRoute = true;
+      const local = await localWorld([...els]);
+      // The first send reaches keel only after the retry has been refused.
+      const real = globalThis.fetch;
+      let late: (() => Promise<unknown>) | null = null;
+      globalThis.fetch = (async (...x: Parameters<typeof fetch>) => {
+        const post = x[1]?.method === 'POST' && /\/account\/worlds(\/handover)?\/?$/.test(String(x[0]));
+        if (!post || late) return real(...x);
+        late = () => real(...x);
+        throw new TypeError('Failed to fetch');
+      }) as typeof fetch;
+      await expect(putOnline(local, PIN)).rejects.toThrow(/No answer/);
+      await expect(putOnline(local, '0999')).rejects.toBeInstanceOf(PinNeeded);
+      expect(isPutting(await db.getWorldRecord(local))).toBe(true);
+      await late!();
+      await putOnline(local, PIN);
+      expect(keel.worlds.size).toBe(1);
+    });
+  }
+
+  it("an earlier Lantern's put whose world is made already: its PIN is never written back after a sign-out (the gate's S2)", async () => {
+    const { signOut } = await import('../src/account');
+    keel.accountPin = PIN;
+    const local = await localWorld(ELS);
+    keel.failTicketOnce = true;
+    await expect(putOnline(local, PIN)).rejects.toThrow(/pictures did not arrive/);
+    const p = await heldOf(local);
+    await db.updateWorldRecord(local, { pendingOnline: { ...p, sentPin: undefined, sentBody: JSON.stringify({ world: { name: 'x', pin: PIN }, items: [] }) } as never });
+    let left = false;
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (...x: Parameters<typeof fetch>) => {
+      if (!left && String(x[0]).includes('/media/ticket')) {
+        left = true;
+        await signOut();
+        expect(holdsPin(await phone())).toBe(false);
+      }
+      return real(...x);
+    }) as typeof fetch;
+    await expect(putOnline(local, PIN)).rejects.toThrow(/signed out while it went/);
+    expect(left).toBe(true);
+    expect(holdsPin(await phone())).toBe(false);
+  });
+
+  it("another account's sign-in half kept as the put reads back (its token written, its id not yet): the PIN is not put in its slot (the gate's S3)", async () => {
+    keel.accountPin = PIN;
+    const local = await localWorld(ELS);
+    const steps = (t: string) => {
+      if (/Checking what arrived/.test(t)) void db.kvSet('accountToken', keel.otherToken);
+    };
+    await expect(putOnline(local, PIN, steps)).rejects.toThrow(/signed out while it went/);
+    expect(holdsPin(await phone())).toBe(false);
+  });
+
+  it("a held create whose copy has an element now, and a body of the other shape than its route: the PIN is found by the body (the gate's S4)", async () => {
+    const { signOut } = await import('../src/account');
+    keel.accountPin = PIN;
+    const local = await localWorld([]);
+    keel.loseCreateAnswer = true;
+    await expect(putOnline(local, PIN)).rejects.toThrow(/No answer/);
+    await asBefore(local);
+    const p = await heldOf(local);
+    await db.updateWorldRecord(local, { pendingOnline: { ...p, route: 'handover' } as never });
+    await signOut();
+    expect(holdsPin(await phone())).toBe(false);
+    await db.kvSet('accountToken', 'ow_a_test');
+    await db.applyElements(local, [ELS[0]] as never);
+    const e = await putOnline(local, PIN).then(() => null, (x: Error) => x);
+    expect(e?.message ?? '').not.toMatch(/PIN|undefined/i);
+  });
+
+  it('keel cannot say whether the first send made a world: nothing is sent on that, so an empty world is never made twice', async () => {
+    keel.accountPin = PIN;
+    keel.madeRoute = true;
+    keel.replay = false;
+    const local = await localWorld([]);
+    keel.loseCreateAnswer = true;
+    await expect(putOnline(local, PIN)).rejects.toThrow(/No answer/);
+    keel.madeNext = ['down', 'down', 'down', 'down', 'down', 'down'];
+    await expect(putOnline(local, PIN)).rejects.toThrow(/No answer/);
+    expect(keel.creates).toHaveLength(1);
+    keel.madeNext = [];
+    await putOnline(local, PIN);
+    expect(keel.worlds.size).toBe(1);
+  });
+
+  it('signed out while the put runs: the PIN is not kept for whoever holds the phone next, and signed in again it finishes', async () => {
+    const { signOut } = await import('../src/account');
+    keel.accountPin = PIN;
+    keel.madeRoute = true;
+    const local = await localWorld(ELS);
+    let leaving: Promise<unknown> | null = null;
+    const steps = (t: string) => {
+      if (/Setting the pictures/.test(t)) leaving = signOut();
+    };
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (...a: Parameters<typeof fetch>) => {
+      if (String(a[0]).includes('/bulk')) await leaving;
+      return real(...a);
+    }) as typeof fetch;
+    await expect(putOnline(local, PIN, steps)).rejects.toThrow(/this phone signed out while it went/);
+    expect(holdsPin(await phone())).toBe(false);
+    expect(isPutting(await db.getWorldRecord(local))).toBe(true);
+    await db.kvSet('accountToken', 'ow_a_test2');
+    await putOnline(local, PIN);
+    expect(keel.worlds.size).toBe(1);
   });
 });
