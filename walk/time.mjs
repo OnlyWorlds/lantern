@@ -125,8 +125,9 @@ async function walk(engine, tag) {
   check(tag, JSON.stringify(await names('before')) === JSON.stringify(['The founding', 'The siege']), `moved to Year 400, the list splits there (${JSON.stringify(await names('before'))})`);
   await page.goto(`${BASE}/#/w/${wid}/e/071e0000-0000-4000-8000-000000000003`);
   const make = page.locator('[data-action=make-now]');
-  await make.tap();
-  check(tag, /Move now to Year 453\? Tap again/.test(await make.innerText()), 'the first tap on Make this now says what it does');
+  await make.evaluate((b) => { b.click(); b.click(); });
+  await page.waitForTimeout(800);
+  check(tag, /Move now to Year 453\? Tap again/.test(await make.innerText()), 'a double tap on Make this now only says what it does');
   await make.tap();
   await page.waitForFunction(() => !document.querySelector('[data-action=make-now]'));
   await page.goto(`${BASE}/#/w/${wid}/time`);

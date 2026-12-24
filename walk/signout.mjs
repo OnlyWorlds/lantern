@@ -92,8 +92,9 @@ async function walk(engine, tag) {
   const btn = page.locator('[data-action=sign-out-remove]');
   await btn.waitFor();
   check(tag, /remove your 1 world from this phone/.test(await btn.innerText()), `the offer counts the account's worlds only (${JSON.stringify(await btn.innerText())})`);
-  await btn.tap();
-  check(tag, /1 change not sent yet go with them\. Tap again\./.test(await btn.innerText()), `the first tap says what goes with them (${JSON.stringify(await btn.innerText())})`);
+  await btn.evaluate((b) => { b.click(); b.click(); });
+  await page.waitForTimeout(800);
+  check(tag, /1 change not sent yet go with them\. Tap again\./.test(await btn.innerText()), `a double tap only says what goes with them (${JSON.stringify(await btn.innerText())})`);
   await page.locator('main').screenshot({ path: `${OUT}/signout-${tag}-01-armed.png` });
   await btn.tap();
   await page.waitForFunction(() => !document.querySelector('[data-action=sign-out-remove]'));

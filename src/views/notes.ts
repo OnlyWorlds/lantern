@@ -4,6 +4,7 @@ import { typeLabel, typeCount } from '../schema';
 import { type OwElement } from '@onlyworlds/sdk';
 import { readyPlayerShare } from '../account';
 import { h, plural } from '../dom';
+import { askFirst } from '../askfirst';
 import { addNote, markShared, notes, removeNote, unmarkShared, type Note } from '../notes';
 import { circlesOf, sharedNoteValues } from '../party';
 import { pinFor } from '../pin';
@@ -62,16 +63,14 @@ export function notesView(s: WorldSession): View {
 
 function noteCard(s: WorldSession, n: Note, refresh: () => void): HTMLElement {
   const rm = h('button', { class: 'btn btn-quiet', type: 'button', 'data-action': 'remove-note' }, 'Remove');
-  let armed = false;
-  rm.addEventListener('click', () => {
-    if (!armed) {
-      armed = true;
-      rm.textContent = n.shared ? 'Remove it from this phone? The party keeps it. Tap again' : 'Remove this note? Tap again';
-      return;
-    }
-    removeNote(s.id, n.id);
-    refresh();
-  });
+  askFirst(
+    rm,
+    () => (rm.textContent = n.shared ? 'Remove it from this phone? The party keeps it. Tap again' : 'Remove this note? Tap again'),
+    () => {
+      removeNote(s.id, n.id);
+      refresh();
+    },
+  );
   const actions = h('div', { class: 'row-gap', style: 'flex-wrap:wrap' });
   const line = n.shared ? sharedLine(s, n.shared) : null;
   // Shareable while it is not on its way or in the world: never shared, refused, or no longer there.

@@ -4,6 +4,7 @@ import { newestFirst } from '../when';
 import { drawnBlock, drawsField, type DrawLinks } from '../markdown';
 import { fileLine } from '../files';
 import { h, plural } from '../dom';
+import { askFirst } from '../askfirst';
 import { icon, typeIcon } from '../icons';
 import { search } from '../search';
 import { type WorldSession } from '../world';
@@ -1128,15 +1129,11 @@ function actionRow(s: WorldSession, el: OwElement, pictureWait: HTMLElement | nu
   const start = el.start_date;
   if (el.type === 'event' && s.canMoveNow && typeof start === 'number' && Number.isInteger(start) && start !== s.rec.timeNow) {
     const b = h('button', { class: 'btn btn-pill', type: 'button', 'data-action': 'make-now' }, icon('check', 16), 'Make this now');
-    let armed = false;
-    b.addEventListener('click', () => {
-      if (!armed) {
-        armed = true;
-        b.lastChild!.textContent = `Move now to ${dateText(start, s.rec.timeUnit, s.calendar())}? Tap again`;
-        return;
-      }
-      void moveNow(s, start);
-    });
+    askFirst(
+      b,
+      () => (b.lastChild!.textContent = `Move now to ${dateText(start, s.rec.timeUnit, s.calendar())}? Tap again`),
+      () => void moveNow(s, start),
+    );
     acts.push(b);
   }
   if (canWrite && !s.isLocal && s.rec.memberRole !== 'guest' && canGive(el.type)) {

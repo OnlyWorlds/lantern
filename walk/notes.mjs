@@ -76,8 +76,10 @@ async function walk(engine, tag) {
   check(tag, /My notes · 2/.test(await page.locator('[data-action=my-notes]').innerText()), 'the home shows them');
   await page.locator('[data-action=my-notes]').tap();
   const rm = page.locator('.note-card').first().locator('[data-action=remove-note]');
-  await rm.tap();
-  check(tag, /Tap again/.test(await rm.innerText()), 'the first tap on Remove asks');
+  // A double tap: the second comes before anybody has read the question.
+  await rm.evaluate((b) => { b.click(); b.click(); });
+  check(tag, (await page.locator('.note-card').count()) === 2 && /Tap again/.test(await rm.innerText()), 'a double tap on Remove only asks');
+  await page.waitForTimeout(800);
   await rm.tap();
   await page.waitForFunction(() => document.querySelectorAll('.note-card').length === 1);
   check(tag, true, 'the second removes it');

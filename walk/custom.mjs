@@ -214,8 +214,9 @@ async function walk(engine, tag) {
 
   await page.locator('.frow[data-field=x_mood]').tap();
   await page.waitForSelector('.sheet [data-action=remove-field]');
-  await page.locator('.sheet [data-action=remove-field]').tap();
-  check(tag, (await page.locator('.sheet').count()) === 1 && /and its value/.test(await page.locator('.sheet [data-action=remove-field]').innerText()), 'the first tap on Remove asks');
+  await page.locator('.sheet [data-action=remove-field]').evaluate((b) => { b.click(); b.click(); });
+  await page.waitForTimeout(800);
+  check(tag, (await page.locator('.sheet').count()) === 1 && /and its value/.test(await page.locator('.sheet [data-action=remove-field]').innerText()), 'a double tap on Remove only asks');
   await page.locator('.sheet [data-action=remove-field]').tap();
   await page.waitForFunction(() => !document.querySelector('.frow[data-field=x_mood]'));
   check(tag, (await storedOf('x_mood')) === 'null', `the second removes it, as an explicit null (${await storedOf('x_mood')})`);

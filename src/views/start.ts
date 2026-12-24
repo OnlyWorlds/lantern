@@ -1,5 +1,6 @@
 // The screens before a world: the first open, signing in, a key, a new world, your worlds, settings.
 import { h } from '../dom';
+import { askFirst } from '../askfirst';
 import { ago, plural } from '../dom';
 import { icon } from '../icons';
 import * as db from '../db';
@@ -513,13 +514,7 @@ function putOnlineButton(rec: db.WorldRecord, signedIn: boolean): HTMLElement {
       // second tap does it.
       const again = h('button', { class: 'btn btn-quiet', type: 'button' }, 'Keep it on this phone');
       again.hidden = !putting;
-      let armed = false;
-      again.addEventListener('click', async () => {
-        if (!armed) {
-          armed = true;
-          again.textContent = 'Tap again: what reached your account stays there';
-          return;
-        }
+      const askAgain = askFirst(again, () => (again.textContent = 'Tap again: what reached your account stays there'), async () => {
         again.disabled = true;
         go1.disabled = true;
         try {
@@ -553,7 +548,7 @@ function putOnlineButton(rec: db.WorldRecord, signedIn: boolean): HTMLElement {
           // Whenever the put still holds the copy after this try, the way out is offered beside the reason.
           again.hidden = !(ex instanceof StartOverOffered || isPutting(await db.getWorldRecord(rec.id)));
           again.disabled = false;
-          armed = false;
+          askAgain();
           again.textContent = 'Keep it on this phone';
           err.textContent =
             ex instanceof PinNeeded
@@ -794,15 +789,12 @@ export function settingsView(): HTMLElement {
       { class: 'btn btn-quiet', type: 'button', 'data-action': 'sign-out-remove' },
       `Sign out and remove your ${plural(mine.length, 'world')} from this phone`,
     );
-    let armed = false;
-    outAll.addEventListener('click', async () => {
-      if (!armed) {
-        armed = true;
-        outAll.textContent = unsent
-          ? `Remove them? ${plural(unsent, 'change')} not sent yet go with them. Tap again.`
-          : `Remove ${mine.length === 1 ? 'it' : 'them'} from this phone? Tap again.`;
-        return;
-      }
+    const askOut = () => {
+      outAll.textContent = unsent
+        ? `Remove them? ${plural(unsent, 'change')} not sent yet go with them. Tap again.`
+        : `Remove ${mine.length === 1 ? 'it' : 'them'} from this phone? Tap again.`;
+    };
+    askFirst(outAll, askOut, async () => {
       outAll.setAttribute('disabled', '');
       for (const w of mine) await removeWorldFromPhone(w.id);
       const { revoking } = await signOut();

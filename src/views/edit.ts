@@ -1,6 +1,7 @@
 // Changing a value: one sheet per field kind. Every save goes to the outbox first.
 import type { OwElement } from '@onlyworlds/sdk';
 import { h } from '../dom';
+import { askFirst } from '../askfirst';
 import { icon } from '../icons';
 import { search } from '../search';
 import { customEditable, customFieldKey, customFieldProblem, customFields, fieldInfo, fieldLabel, isCustomField, isProfileField, typeColor, typeName, aTypeName } from '../schema';
@@ -109,15 +110,11 @@ export function editField(s: WorldSession, drawn: OwElement, field: string): voi
     // A custom field goes as Atlas removes one: an explicit null, so the next read cannot bring it back.
     // The first tap asks; the second removes.
     const remove = h('button', { class: 'btn btn-quiet', type: 'button', style: 'align-self:center', 'data-action': 'remove-field' }, 'Remove this field');
-    let armed = false;
-    remove.addEventListener('click', () => {
-      if (!armed) {
-        armed = true;
-        remove.textContent = `Remove ${fieldLabel(field).toLowerCase()} and its value`;
-        return;
-      }
-      void save(s, el, { [field]: null }, close, base, seal);
-    });
+    askFirst(
+      remove,
+      () => (remove.textContent = `Remove ${fieldLabel(field).toLowerCase()} and its value`),
+      () => void save(s, el, { [field]: null }, close, base, seal),
+    );
     return [h('h2', null, fieldLabel(field)), form, remove];
   }, fieldLabel(field));
 }
