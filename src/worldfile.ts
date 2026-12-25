@@ -6,7 +6,7 @@ import { OwWorldFileError, readWorldFile, SPATIAL_TYPES, writeWorldFile, type Ow
 import { elementFileName, elementFileNameFullId, elementIdFault, fileNameFault, foldName } from '@onlyworlds/sdk/folder';
 import * as db from './db';
 import { aTypeName, isType, typeName } from './schema';
-import { clockFrom } from './time';
+import { clockFrom, nowOf } from './time';
 import { BUILD_ID } from './app-state';
 import { fromWire } from './knownof';
 
@@ -171,7 +171,7 @@ export function toWorldFile(
   const world: Record<string, unknown> = { id: rec.id, name: rec.name };
   if (rec.description) world.description = rec.description;
   // The folder spec's names for the clock (Atlas reads both spellings of now).
-  if (rec.timeNow !== undefined) world.time_current = rec.timeNow;
+  if (nowOf(rec) !== undefined) world.time_current = rec.timeNow;
   if (rec.timeUnit) world.time_basic_unit = rec.timeUnit;
   // Every extension key the world came with, carried as given: Lantern reads only x_names and x_strand of them.
   Object.assign(world, rec.extensions ?? {});

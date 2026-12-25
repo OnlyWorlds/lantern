@@ -64,6 +64,18 @@ const noNow = Buffer.from(
   ),
 );
 
+// The clock at 0, as most worlds on onlyworlds.com hold it: nobody set it.
+const zeroId = '0f0f0f0f-0000-4000-8000-0000000071e3';
+const zeroNow = Buffer.from(
+  writeWorldFile(
+    [
+      { path: 'world.json', data: enc({ id: zeroId, name: 'Zero walk', time_current: 0, time_basic_unit: 'Year' }) },
+      { path: 'elements/event/z0.json', data: enc({ id: '071e0000-0000-4000-8000-0000000000e2', name: 'The landfall', start_date: 12 }) },
+    ],
+    'zero-walk',
+  ),
+);
+
 async function walk(engine, tag) {
   const browser = await engine.launch();
   const base = engine === webkit ? devices['iPhone 13'] : devices['Pixel 7'];
@@ -83,6 +95,19 @@ async function walk(engine, tag) {
   check(tag, (await page.locator('[data-action=before-now]').count()) === 0, 'a world with no Event offers no list');
 
   // No now set, on a phone that may set it: Set now, and no "Set it in Atlas" over it.
+  await open(zeroNow, 'zero-walk.zip');
+  await page.goto(`${BASE}/#/w/${zeroId}`);
+  const zeroHome = await page.locator('[data-action=before-now]').innerText();
+  check(tag, /in the order they happened/.test(zeroHome) && !/up to/.test(zeroHome), `a clock at 0: the world's home names no now (${JSON.stringify(zeroHome)})`);
+  await page.goto(`${BASE}/#/w/${zeroId}/time`);
+  await page.locator('[data-screen="time"] [data-now]').waitFor();
+  const zeroTime = await page.locator('[data-screen="time"]').innerText();
+  check(tag, /has no now set/.test(zeroTime) && /The landfall/.test(zeroTime) && (await page.locator('.now-line').count()) === 0 && !/After now/.test(zeroTime), 'and Before now draws no line at 0');
+  await page.locator('[data-action=change-now]').tap();
+  await page.locator('input[aria-label="Now"]').fill('0');
+  await page.getByRole('button', { name: 'Move now', exact: true }).tap();
+  check(tag, /can't be 0/.test(await page.locator('[role=alert]').innerText()), 'a now put at 0 is refused, and why is said');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).tap();
   await open(noNow, 'unset-walk.zip');
   await page.goto(`${BASE}/#/w/${noNowId}/time`);
   await page.waitForSelector('[data-screen="time"] [data-now]');

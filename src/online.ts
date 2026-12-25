@@ -19,6 +19,7 @@ import { isKnownOf, NOT_SENT } from './knownof';
 import { withHiddenForCreate } from './hidden';
 import { SERVED_TRIMMED } from './schema';
 import { mintOf } from './revoke';
+import { nowOf } from './time';
 import { hostRefusalText, isHostRefusal } from './hostrefusal';
 import { fetchThatHolds, holdSends, readWait, tryAfterText, type WaitScope } from './sendwait';
 
@@ -557,7 +558,7 @@ async function sendSettings(client: OwV2Client, rec: db.WorldRecord): Promise<vo
   const settings: Record<string, unknown> = {};
   if (rec.description) settings.description = rec.description;
   // notSendable has read each one against keel's rules before the world was made.
-  if (rec.timeNow !== undefined) settings.time_range_current = rec.timeNow;
+  if (nowOf(rec) !== undefined) settings.time_range_current = rec.timeNow;
   if (rec.timeUnit) settings.time_basic_unit = rec.timeUnit;
   if (Object.keys(settings).length) {
     try {

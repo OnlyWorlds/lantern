@@ -37,7 +37,7 @@ import { givenTonight } from '../given';
 import { notes } from '../notes';
 import { addFieldSheet, deleteSheet, editField, newElementSheet, pictureSheet } from './edit';
 import { fieldsShown } from '../app-state';
-import { dateText, hasDatedEvent, isDateField } from '../time';
+import { dateText, hasDatedEvent, isDateField, nowOf } from '../time';
 import { moveNow } from './time';
 import { MAP_TYPES, placesOf, type Place } from '../maps';
 import { canGive } from '../party';
@@ -565,7 +565,7 @@ export function homeView(s: WorldSession): View {
             'a',
             { class: 'choice', href: `#/w/${s.id}/time`, 'data-action': 'before-now' },
             h('b', null, 'Before now'),
-            h('span', null, s.rec.timeNow === undefined ? 'The Events in the order they happened' : `The Events in order, up to ${dateText(s.rec.timeNow, s.rec.timeUnit, s.calendar())}`),
+            h('span', null, nowOf(s.rec) === undefined ? 'The Events in the order they happened' : `The Events in order, up to ${dateText(s.rec.timeNow!, s.rec.timeUnit, s.calendar())}`),
           )
         : '',
       h('p', { class: 'section-label' }, 'In this world'),
@@ -1127,7 +1127,7 @@ function actionRow(s: WorldSession, el: OwElement, pictureWait: HTMLElement | nu
   // An Event's start as the world's now (Before now): the owner's, at the table. A world-wide
   // change, so the first tap says what it does and the second makes it.
   const start = el.start_date;
-  if (el.type === 'event' && s.canMoveNow && typeof start === 'number' && Number.isInteger(start) && start !== s.rec.timeNow) {
+  if (el.type === 'event' && s.canMoveNow && typeof start === 'number' && Number.isInteger(start) && start !== 0 && start !== s.rec.timeNow) {
     const b = h('button', { class: 'btn btn-pill', type: 'button', 'data-action': 'make-now' }, icon('check', 16), 'Make this now');
     askFirst(
       b,

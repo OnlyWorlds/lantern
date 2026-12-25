@@ -8,7 +8,7 @@
 // Atlas's kernel): on a phone that never chose, the dates speak the calendar the World names in
 // `x_calendar`, or its only one when it names none (the calendar profile, "Which calendar speaks");
 // a pick on this phone wins; otherwise the numbers with the unit. A calendar never changes the order.
-import { formatStep, resolveCalendar, speakingCalendar, type CalendarConfig, type OwElement } from '@onlyworlds/sdk';
+import { formatStep, resolveCalendar, speakingCalendar, worldNow, type CalendarConfig, type OwElement } from '@onlyworlds/sdk';
 
 export interface WorldClock {
   now?: number;
@@ -20,8 +20,17 @@ const num = (v: unknown): number | undefined => (typeof v === 'number' && Number
 /** The clock from keel's world record, or a world file's world.json. */
 export function clockFrom(world: Record<string, unknown>): WorldClock {
   const unit = typeof world.time_basic_unit === 'string' && world.time_basic_unit.trim() ? world.time_basic_unit.trim() : undefined;
-  return { now: num(world.time_range_current) ?? num(world.time_current), unit };
+  return { now: worldNow(world) ?? undefined, unit };
 }
+
+/**
+ * The now of a world this phone holds. 0 is what a world holds that nobody ever set (the calendar
+ * profile), so it is no now; a phone may hold one from before Lantern knew that.
+ */
+export const nowOf = (rec: { timeNow?: number }): number | undefined => rec.timeNow || undefined;
+
+/** Said where somebody puts the now at 0. */
+export const NOW_AT_ZERO = "The now can't be 0: a world with 0 there has no now set. Choose the step before or after it.";
 
 /**
  * The world's calendar, as Atlas resolves it: the one chosen on this phone (`null`: the numbers),

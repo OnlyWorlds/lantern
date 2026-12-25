@@ -25,7 +25,7 @@ import { pinFor, setPin } from './pin';
 import { keyRefusalOf, keyRefusalText, type KeyRefusal } from './keyrefusal';
 import { hostRefusalText, isHostRefusal } from './hostrefusal';
 import { holdSends, holdsSends, MAX_WAIT_S, readWait, tryAfterText, WaitSaid, waitScope, type SendWait, type WaitingState, type WaitScope } from './sendwait';
-import { calendarOf, clockFrom } from './time';
+import { calendarOf, clockFrom, NOW_AT_ZERO } from './time';
 import { chooseCalendar, chosenCalendar } from './calendarpick';
 import { fromWire, isKnownOf, KNOWN_OF_REFUSAL, LEFT_OUT_SEAL, NOT_SENT, sealOf, sealText } from './knownof';
 import { isRoomElement, roomShown, setRoomShown } from './room';
@@ -876,6 +876,7 @@ export class WorldSession {
    */
   async setNow(n: number): Promise<void> {
     if (!Number.isInteger(n)) throw new Error('A whole number, please.');
+    if (n === 0) throw new Error(NOW_AT_ZERO);
     if (this.isLocal) await this.mayWrite();
     if (!this.isLocal) {
       if (!navigator.onLine) throw new Error('Moving now needs signal. Try again when you have it.');

@@ -4,7 +4,7 @@ import { typeCount } from '../schema';
 import { worldCalendars, type WorldCalendar } from '@onlyworlds/sdk';
 import { chosenCalendar } from '../calendarpick';
 import { h } from '../dom';
-import { dateText, ongoing, spanText, timeline } from '../time';
+import { dateText, NOW_AT_ZERO, nowOf, ongoing, spanText, timeline } from '../time';
 import { elRow, errorText, sheet, tabbar, toast, topbar } from '../ui';
 import type { WorldSession } from '../world';
 import { pinSheet, type View } from './world';
@@ -29,7 +29,7 @@ export async function moveNow(s: WorldSession, n: number): Promise<boolean> {
 function changeNowSheet(s: WorldSession): void {
   sheet((close) => {
     const input = h('input', { class: 'input', type: 'number', inputmode: 'numeric', step: '1', 'aria-label': 'Now' });
-    input.value = s.rec.timeNow === undefined ? '' : String(s.rec.timeNow);
+    input.value = String(nowOf(s.rec) ?? '');
     const err = h('p', { class: 'error', role: 'alert' });
     const cancel = h('button', { class: 'btn', type: 'button' }, 'Cancel');
     cancel.addEventListener('click', close);
@@ -46,6 +46,10 @@ function changeNowSheet(s: WorldSession): void {
       const n = Number(input.value.trim());
       if (!input.value.trim() || !Number.isInteger(n)) {
         err.textContent = 'A whole number, please.';
+        return;
+      }
+      if (n === 0) {
+        err.textContent = NOW_AT_ZERO;
         return;
       }
       void moveNow(s, n).then((ok) => ok && close());
@@ -65,7 +69,7 @@ function calendarSheet(s: WorldSession, cals: WorldCalendar[]): void {
       });
       return b;
     };
-    const now = s.rec.timeNow;
+    const now = nowOf(s.rec);
     return [
       h('h2', null, 'Dates in which calendar?'),
       h('p', { class: 'dim', style: 'margin:0' }, 'Lantern keeps your choice for this world on this phone. Atlas keeps its own.'),
@@ -82,7 +86,7 @@ function calendarSheet(s: WorldSession, cals: WorldCalendar[]): void {
 export function beforeNowView(s: WorldSession): View {
   const body = h('div', { class: 'stack' });
   const refresh = () => {
-    const now = s.rec.timeNow;
+    const now = nowOf(s.rec);
     const unit = s.rec.timeUnit;
     const cal = s.calendar();
     const t = timeline(s.lore(), now);

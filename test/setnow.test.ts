@@ -65,6 +65,13 @@ describe('moving now', () => {
     expect((await db.getWorldRecord(s.id))?.timeNow).toBe(460);
   });
 
+  it('0 is refused before anything is sent: a world with 0 there has no now set', async () => {
+    const s = await session(OWNER, 'owner');
+    setPin(s.rec, '4321');
+    await expect(s.setNow(0)).rejects.toThrow(/can't be 0/);
+    expect(patches).toEqual([]);
+  });
+
   it("a co-builder is offered it and moves the now alone", async () => {
     // From the account list: a collaborator whose member role is co_builder.
     const listed = await session(CO_BUILDER, 'collaborator');

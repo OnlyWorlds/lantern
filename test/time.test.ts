@@ -1,7 +1,7 @@
 // Before now: a world's Events in order, split at the world's now (src/time.ts).
 import { describe, expect, it } from 'vitest';
 import { formatStep, type OwElement } from '@onlyworlds/sdk';
-import { calendarOf, clockFrom, dateText, hasDatedEvent, isDateField, ongoing, spanText, timeline } from '../src/time';
+import { calendarOf, clockFrom, dateText, hasDatedEvent, isDateField, nowOf, ongoing, spanText, timeline } from '../src/time';
 
 const ev = (id: string, name: string, start?: number, end?: number) =>
   ({ id, type: 'event', name, start_date: start, end_date: end }) as unknown as OwElement;
@@ -11,6 +11,12 @@ describe('before now', () => {
     expect(clockFrom({ time_range_current: 453, time_basic_unit: 'Year' })).toEqual({ now: 453, unit: 'Year' });
     expect(clockFrom({ time_current: -12, time_basic_unit: '  ' })).toEqual({ now: -12, unit: undefined });
     expect(clockFrom({ time_range_current: null })).toEqual({ now: undefined, unit: undefined });
+  });
+
+  it('a clock at 0 is one nobody set, whoever wrote it and whenever this phone kept it', () => {
+    expect(clockFrom({ time_range_current: 0, time_basic_unit: 'Year' })).toEqual({ now: undefined, unit: 'Year' });
+    expect(clockFrom({ time_current: 0, time_range_current: 453 }).now).toBe(453);
+    expect([nowOf({ timeNow: 0 }), nowOf({}), nowOf({ timeNow: -3 })]).toEqual([undefined, undefined, -3]);
   });
 
   it('puts the Events in the order they happened, split at now; a tie by its end, then its name', () => {
