@@ -149,8 +149,10 @@ async function walk(engine, deviceName, tag) {
   // A full navigation (a new query string), so the app starts fresh and reads the record again.
   await page.goto(`${BASE}/?as=player#/w/${demoId}`);
   await page.waitForSelector('[data-screen="home"] .section-label');
+  // The demo names a strand since December 2026, and a world's strand stands above everybody's home: it is no list of the player's.
   const labels = await page.locator('[data-screen="home"] .section-label').allInnerTexts();
-  check(tag, labels[0] === 'NEWEST' || labels[0] === 'Newest', `a player's home leads with what is newest (${labels.join(', ')})`);
+  const own = labels.filter((l) => !/^the world's strand$/i.test(l));
+  check(tag, /^newest$/i.test(own[0] ?? '') && labels.length - own.length <= 1, `a player's home leads with what is newest (${labels.join(', ')})`);
   check(tag, (await page.locator('.pill').innerText()) === 'Player', 'the head says Player');
   const intro = await page.locator('[data-screen="home"] p.dim').first().innerText();
   check(tag, intro === 'You play Admiral Fluffington. You see what Admiral Fluffington knows.', `the player's header names their Character: ${JSON.stringify(intro)}`);
