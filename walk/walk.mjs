@@ -13,6 +13,7 @@ const BASE = process.env.LANTERN_URL ?? 'http://localhost:5181';
 const OUT = 'walk/shots';
 mkdirSync(OUT, { recursive: true });
 const only = process.argv[2];
+if (only && only !== 'webkit' && only !== 'chromium') throw new Error(`webkit or chromium, not ${only}: nothing would run, and it would say all ok`);
 let failures = 0;
 
 function check(tag, ok, what) {
