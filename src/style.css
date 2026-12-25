@@ -182,6 +182,14 @@ h2 {
   font-weight: 400;
 }
 
+/* Catch's word that a note was kept: under the box, no room taken while there is none. */
+.kept-line {
+  margin: 0;
+}
+.kept-line:not(:empty) {
+  margin-top: 8px;
+}
+
 /* A main button held above the keyboard while its text box is typed in (`pinWhileTyping`, src/ui.ts). */
 .btn.pinned {
   position: fixed;

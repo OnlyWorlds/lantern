@@ -172,6 +172,40 @@ export function pinWhileTyping(btn: HTMLElement, field: HTMLElement): void {
 }
 
 /**
+ * The box typed in lets go when the keyboard is put away. Android's Back closes the keyboard and leaves the
+ * focus in the box, and everything here that goes by the focus (the tab bar hidden, Catch's button held up)
+ * then stayed as if somebody were still typing. The keyboard counts as up only once it has taken 150 px of the
+ * height the page had before the box was tapped, so a browser's own bar, a turned phone, a pinch or a keyboard
+ * on a cable never takes the focus from anybody.
+ */
+export function letGoWithTheKeyboard(): void {
+  const vv = window.visualViewport;
+  if (!vv || !window.matchMedia('(pointer: coarse)').matches) return;
+  let width = 0;
+  let full = 0;
+  let up = false;
+  const read = () => {
+    const now = vv.height * vv.scale;
+    const at = document.activeElement;
+    const typing = at instanceof HTMLElement && at.matches('textarea, input');
+    if (!typing || window.innerWidth !== width) {
+      width = window.innerWidth;
+      full = now;
+      up = false;
+      return;
+    }
+    full = Math.max(full, now);
+    if (now < full - 150) up = true;
+    else if (up && now > full - 100) {
+      up = false;
+      if (at.matches('main *')) at.blur();
+    }
+  };
+  read();
+  vv.addEventListener('resize', read);
+}
+
+/**
  * A store refusal in words a person can act on. The default says only that the act could not be
  * finished: an act of several writes can have kept its first ones (a sort's earlier writes, an element
  * made before its note was filed), so it never says what was or was not saved. `kept`: a refused row's

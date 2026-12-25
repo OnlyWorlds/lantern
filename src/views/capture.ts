@@ -54,7 +54,9 @@ export function captureView(s: WorldSession, fromShare = false): View {
   });
   const preview = h('div', { class: 'stack' });
   const err = h('p', { class: 'error', role: 'alert' });
-  const keptLine = h('p', { class: 'muted small', role: 'status', 'data-part': 'kept', style: 'margin:0' });
+  // Right under the box, where the open keyboard leaves it in sight: below the button nobody saw it, and an
+  // emptied box alone does not say that the note was kept.
+  const keptLine = h('p', { class: 'muted small kept-line', role: 'status', 'data-part': 'kept' });
   const picker = photoPicker(
     (p) => {
       err.textContent = '';
@@ -135,14 +137,13 @@ export function captureView(s: WorldSession, fromShare = false): View {
   const form = h(
     'form',
     { class: 'stack' },
-    text,
+    h('div', { class: 'stack', style: 'gap:0' }, text, keptLine),
     draft.trim() ? kept : '',
     picker.row,
     preview,
     h('div', { class: 'stack', style: 'gap:8px' }, h('p', { class: 'section-label' }, 'What is it?'), kinds, kindHint),
     err,
     saveBtn,
-    keptLine,
   );
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -185,14 +186,16 @@ export function captureView(s: WorldSession, fromShare = false): View {
       kept.remove();
       saveBtn.disabled = false;
       const open = h('a', { href: `#/w/${s.id}/e/${id}`, 'data-action': 'open-kept' }, 'Open it');
+      const name = values.name as string;
+      const said = `Added to Unsorted: ${name}${/[.!?…]$/.test(name) ? '' : '.'} `;
       // Sending waits on the PIN when the phone holds none (the flush's own gate): say so here, where
       // the note was made, not only on the home.
       if (!s.isLocal && !s.pinKnown()) {
         const enter = h('button', { class: 'btn btn-quiet', type: 'button', 'data-action': 'kept-pin' }, 'Enter your PIN');
-        const sent = () => keptLine.replaceChildren(`Added to Unsorted: ${values.name as string}. `, open);
+        const sent = () => keptLine.replaceChildren(said, open);
         enter.addEventListener('click', () => void import('./world').then((m) => m.pinSheet(s, sent)));
-        keptLine.replaceChildren(`Added to Unsorted: ${values.name as string}. It sends once Lantern has your PIN. `, enter, ' ', open);
-      } else keptLine.replaceChildren(`Added to Unsorted: ${values.name as string}. `, open);
+        keptLine.replaceChildren(`${said}It sends once Lantern has your PIN. `, enter, ' ', open);
+      } else keptLine.replaceChildren(said, open);
       text.focus();
     } catch (ex) {
       err.textContent = errorText(ex);

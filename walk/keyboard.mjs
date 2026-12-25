@@ -47,6 +47,13 @@ async function walk(engine, tag) {
   await page.waitForSelector('input[aria-label="A world file"]', { state: 'attached' });
   await page.locator('input[aria-label="A world file"]').setInputFiles({ name: 'keys.zip', mimeType: 'application/zip', buffer: zip });
   await page.waitForSelector('[data-screen="home"]', { timeout: 30000 });
+  // The stand-in took its height before the page had its viewport: it takes the real one here.
+  const early = await page.evaluate(() => {
+    const was = window.visualViewport.height;
+    window.__keyboard(0);
+    return was;
+  });
+  console.log(`[${tag}] the stand-in's height was ${early}, the page's is ${await page.evaluate(() => window.innerHeight)}`);
   await page.goto(`${BASE}/#/w/${WID}/e/b0a70000-0000-4000-8000-000000000001`);
   await page.waitForSelector('[data-screen="element"] h1');
 
@@ -89,10 +96,30 @@ async function walk(engine, tag) {
   await page.waitForTimeout(500);
   const kept = await page.locator('[data-part="kept"]').innerText();
   check(tag, /Added to Unsorted: Old Marta at the well/.test(kept), `the tap on it added the note (${kept.trim()})`);
-  // The box lets go (the keyboard's Done): a tap on a heading keeps the focus on WebKit, as on iOS.
-  await page.evaluate(() => document.activeElement?.blur());
+  const state = () =>
+    page.evaluate(() => {
+      const line = document.querySelector('[data-part="kept"]').getBoundingClientRect();
+      const btn = document.querySelector('[data-action="catch-save"]').getBoundingClientRect();
+      return {
+        typing: document.activeElement === document.querySelector('[data-screen="capture"] textarea'),
+        line: { top: Math.round(line.top), bottom: Math.round(line.bottom) },
+        button: Math.round(btn.top),
+        bar: getComputedStyle(document.querySelector('.tabbar')).visibility,
+      };
+    });
+  const up = await state();
+  if (OUT) await page.screenshot({ path: `${OUT}/${tag}-catch-kept.png` });
+  check(tag, up.typing && up.line.top >= 0 && up.line.bottom <= up.button, `with the keyboard still up the line that says so is in sight, over the button (${JSON.stringify(up)})`);
+  // A browser's own bar comes and goes: 56 px never takes the box from anybody.
+  await page.evaluate(() => window.__keyboard(284));
+  await page.evaluate(() => window.__keyboard(340));
+  check(tag, (await state()).typing, 'a change of 56 px while typing leaves the cursor in the box');
+  // Android's Back puts the keyboard away and leaves the focus where it was: the page lets go itself.
   await page.evaluate(() => window.__keyboard(0));
   await page.waitForTimeout(500);
+  const down = await state();
+  if (OUT) await page.screenshot({ path: `${OUT}/${tag}-catch-put-away.png` });
+  check(tag, !down.typing && down.bar === 'visible', `with the keyboard put away the box lets go and the bar is back (${JSON.stringify(down)})`);
   const inFlow = await page.evaluate(() => getComputedStyle(document.querySelector('[data-action="catch-save"]')).position);
   check(tag, inFlow !== 'fixed', `with the box let go the button is back in the page (${inFlow})`);
   await browser.close();
