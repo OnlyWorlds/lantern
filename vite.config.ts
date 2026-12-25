@@ -3,6 +3,7 @@ import { execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
+import { licensesPlugin } from './scripts/licenses.mjs';
 
 function gitSha(): string {
   try {
@@ -65,9 +66,31 @@ function lanternWorker(): Plugin {
   };
 }
 
+/**
+ * licenses.txt: the licence of every package, font and icon set in the build, read from the build itself
+ * (scripts/licenses.mjs); a package without one stops it.
+ */
+const LICENSES = licensesPlugin({
+  head: `Licences of the code and fonts Lantern uses
+
+Lantern is made by OnlyWorlds under the MIT License
+(https://github.com/OnlyWorlds/lantern). It is built with the work of others:
+each package and font in it is named here, with its licence.`,
+  own: [{
+    at: /^src\/type-icons\.ts$/, name: 'Material Symbols', version: '', license: 'Apache-2.0',
+    source: 'https://github.com/google/material-design-icons', file: 'node_modules/@material-symbols/svg-400/LICENSE',
+  }, {
+    at: /^src\/icons\.ts$/, name: 'Feather', version: '', license: 'MIT',
+    source: 'https://github.com/feathericons/feather', file: 'scripts/licences/feather.txt',
+  }],
+  ownWorker: 'sw/sw.js',
+});
+
 export default defineConfig({
   define: { __BUILD_ID__: JSON.stringify(BUILD_ID) },
-  plugins: [lanternWorker()],
+  // LICENSES last: the worker's list of files to keep is made before it, so licenses.txt stays out of what every
+  // phone downloads, and the worker lets a visit to it go to the host
+  plugins: [lanternWorker(), LICENSES],
   // mpa: unknown paths 404 in dev and preview, as on Pages with a 404.html (the worker's 404 rule is walked against it).
   appType: 'mpa',
   // A font file is never inlined: the CSP allows no data: font, and Lato's latin-ext .woff files are under 4 KB.

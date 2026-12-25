@@ -828,6 +828,7 @@ export function settingsView(): HTMLElement {
       installButton() ?? h('p', { class: 'dim', style: 'margin:0' }, 'Lantern is on your home screen.'),
       h('div', { class: 'spacer' }),
       h('p', { class: 'muted small', style: 'margin:0' }, `Lantern · build ${BUILD_ID}`),
+      h('a', { class: 'muted small', style: 'padding:12px 0;margin:-12px 0', href: '/licenses.txt', target: '_blank', rel: 'noopener' }, 'Licences of the code and fonts Lantern uses'),
     );
   };
   void render();
