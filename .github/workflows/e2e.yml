@@ -72,4 +72,5 @@ jobs:
           path: |
             walk-logs/
             preview.log
+            walk/shots/
           retention-days: 3
