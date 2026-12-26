@@ -708,15 +708,16 @@ export class WorldSession {
   /**
    * The world's strand (schema-dist profiles/strand.md): the SDK's `strandOf` over the phone's copy at the owner
    * rung (as the aids), the mark the World's `x_strand` keel served or the world file carried. Null when the world
-   * has no mark or its story is not in the copy. Kept until the elements or the mark change.
+   * has no mark or the copy holds nothing it names. Kept until the elements or the mark change.
    */
   strand(): OwStrand | null {
     const mark = this.rec.extensions?.x_strand;
     if (mark === undefined || mark === null) return null;
     const key = JSON.stringify(mark);
     if (this.strandCache?.mark !== key) {
-      // Only the bodies the answer can name (Atlas's `strandBodies`): the story, the marked happening and place,
-      // the story's hero and the hero's place. At the owner rung the reading over them is the reading over the copy.
+      // Only the bodies the answer can name (Atlas's `strandBodies`): what the mark names, the Character (a strand
+      // of three marks its own; one of five has the story's protagonist) and where that Character is. At the owner
+      // rung the reading over them is the reading over the copy.
       const bodies = new Map<string, OwElement>();
       const take = (id: unknown): OwElement | undefined => {
         const el = typeof id === 'string' ? this.view.get(id) : undefined;
@@ -727,11 +728,13 @@ export class WorldSession {
       const story = take(m.narrative);
       take(m.event);
       take(m.location);
-      const hero = story ? take((story as Record<string, unknown>).protagonist) : undefined;
+      const hero = Object.hasOwn(m, 'character') ? take(m.character) : story ? take((story as Record<string, unknown>).protagonist) : undefined;
       if (hero) take((hero as Record<string, unknown>).location);
       this.strandCache = { mark: key, read: strandOf({ elements: [...bodies.values()], x_strand: mark }, { rung: 'owner' }) };
     }
-    return this.strandCache.read.narrative ? this.strandCache.read : null;
+    const { read } = this.strandCache;
+    // A strand of three may begin with any of its slots; one of five hangs off its story, so without it all are empty.
+    return read.narrative || read.event || read.character || read.location ? read : null;
   }
 
   /** Shows or hides the reading aids in the lists; the lookup is rebuilt. */

@@ -7,6 +7,7 @@ import { h, plural } from '../dom';
 import { askFirst } from '../askfirst';
 import { icon, typeIcon } from '../icons';
 import { search } from '../search';
+import { strandRows } from '../strand';
 import { type WorldSession } from '../world';
 import { pinFor } from '../pin';
 import { keyRefusalText, newKeyCures } from '../keyrefusal';
@@ -150,40 +151,26 @@ function aidsDoor(s: WorldSession): HTMLElement | '' {
           ),
         ]
       : []),
-    // The strand fourth (the strand profile's rule 2): its filled slots in the story's order, Atlas's words.
+    // The strand fourth (the strand profile's rule 2): its filled slots, in Atlas's words (src/strand.ts).
     ...(strand
       ? [
           h('p', { class: 'section-label' }, "The world's strand"),
           h(
             'div',
             { class: 'results', 'data-role': 'strand' },
-            ...STRAND_SLOTS.flatMap(([slot, type, word]) => {
-              const f = strand[slot];
-              if (!f) return [];
-              const tail = slot === 'now' && strand.same ? `${word}, the same place` : word;
-              return [
-                h(
-                  'a',
-                  { class: 'el-row', href: `#/w/${s.id}/e/${f.id}`, 'data-slot': slot },
-                  typeChip(type),
-                  h('span', { class: 'label' }, h('b', null, f.name.trim() || 'Unnamed'), h('span', { class: 'muted' }, ` · ${tail}${marks(s.get(f.id))}`)),
-                ),
-              ];
-            }),
+            ...strandRows(strand).map((r) =>
+              h(
+                'a',
+                { class: 'el-row', href: `#/w/${s.id}/e/${r.id}`, 'data-slot': r.slot },
+                typeChip(r.type),
+                h('span', { class: 'label' }, h('b', null, r.name), h('span', { class: 'muted' }, ` · ${r.words}${marks(s.get(r.id))}`)),
+              ),
+            ),
           ),
         ]
       : []),
   );
 }
-
-/** The strand's slots in the story's order, each with its type and Atlas's word for it (Atlas's `SLOT_WORD`). */
-const STRAND_SLOTS: ReadonlyArray<readonly ['narrative' | 'event' | 'location' | 'character' | 'now', string, string]> = [
-  ['narrative', 'narrative', 'Story'],
-  ['event', 'event', 'Happening'],
-  ['location', 'location', 'Where it happened'],
-  ['character', 'character', 'Hero'],
-  ['now', 'location', 'Where the hero is now'],
-];
 
 /** A caught note still waiting in Unsorted (a Narrative with that supertype, Skeld's convention). */
 function isUnsortedNote(el: OwElement): boolean {

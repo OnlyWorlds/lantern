@@ -49,6 +49,15 @@ const oddWorld = zip('Odd names', odd, [
   { path: `elements/construct/odd--${id(21).slice(-8)}.json`, data: enc({ id: id(21), type: 'construct', name: 42, supertype: 'Guide', x_charter_of: odd }) },
   file('character', { id: id(22), name: 'Bo' }),
 ]);
+// A strand of three begun with an Event, and one that is a lone Character: neither has a story.
+const threeStart = '0f0f0f0f-0000-4000-8000-0000000d0004';
+const threeWorld = zip('Strand of three', threeStart, [
+  file('event', { id: id(41), name: 'The bridge falls', characters: [id(42)], locations: [id(43)] }),
+  file('character', { id: id(42), name: 'Bram', location: id(43) }),
+  file('location', { id: id(43), name: 'The toll house' }),
+], { x_strand: { event: id(41), character: id(42), location: id(43) } });
+const alone = '0f0f0f0f-0000-4000-8000-0000000d0005';
+const aloneWorld = zip('Strand of one', alone, [file('character', { id: id(44), name: 'Imke' })], { x_strand: { narrative: null, event: null, character: id(44), location: null } });
 
 async function walk(engine, tag) {
   const browser = await engine.launch();
@@ -174,6 +183,24 @@ async function walk(engine, tag) {
   await page.waitForTimeout(400);
   t = await tiles();
   check(tag, t.Laws === '1' && !t.Constructs, `a second tap takes them out again: ${JSON.stringify(t)}`);
+
+  // A strand of three: its rows with how they belong, whatever it began with; a row leads to its page.
+  const strandOnHome = () => page.$$eval('[data-role="strand"] .el-row', (rs) => rs.map((r) => [r.getAttribute('data-slot'), r.querySelector('b')?.textContent, r.querySelector('.muted')?.textContent]));
+  await open(aloneWorld);
+  let three = await strandOnHome();
+  check(tag, JSON.stringify(three) === JSON.stringify([['character', 'Imke', ' · Character']]), `a strand that is a Character alone (${JSON.stringify(three)})`);
+  await open(threeWorld);
+  three = await strandOnHome();
+  check(tag, JSON.stringify(three) === JSON.stringify([
+    ['event', 'The bridge falls', ' · Event'], ['character', 'Bram', ' · Character · was involved'],
+    ['location', 'The toll house', ' · Location · Bram is here now, The bridge falls takes place here'],
+  ]), `a strand of three begun with an Event, and how it belongs (${JSON.stringify(three)})`);
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  check(tag, wide <= 0, `the long row wraps inside the screen (${wide} px over)`);
+  await page.screenshot({ path: `${OUT}/aids-three-${tag}.png`, fullPage: true });
+  await page.locator('[data-role="strand"] [data-slot="location"]').tap();
+  await page.waitForTimeout(400);
+  check(tag, page.url().endsWith(`/e/${id(43)}`), `a row leads to its page (${page.url()})`);
 
   // A world holding only its Charter is not empty.
   await open(loneWorld);
