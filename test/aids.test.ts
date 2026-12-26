@@ -16,6 +16,7 @@ Object.assign(globalThis, {
 const { aidLine, aidsShown, aidsWords, isReadingAid, readAids, setAidsShown } = await import('../src/aids');
 const { openWorldFile, toWorldFile } = await import('../src/worldfile');
 const { openWorld } = await import('../src/world');
+const { strandRows } = await import('../src/strand');
 
 const W = '0f0f0f0f-0000-4000-8000-0000000c0001';
 const id = (n: number) => `c0000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -179,5 +180,45 @@ describe("the world's strand at the door", () => {
     expect((await openWorld(await openWorldFile(none))).strand()).toBeNull();
     const { bytes: gone } = toWorldFile({ id: 'w0000000-0000-4000-8000-0000000000a5', name: 'Gone story', kind: 'local', addedAt: '', extensions: { x_strand: { narrative: id(99) } } }, [ice]);
     expect((await openWorld(await openWorldFile(gone))).strand()).toBeNull();
+  });
+
+  it('reads a strand of three, begun with a story, an Event, a Character or a Location, and how they belong', async () => {
+    const thaw = { ...ice, characters: [id(54)] };
+    const wrens = { ...ford, founders: [id(54)] };
+    let n = 0;
+    const rowsOf = async (mark: unknown, elements: OwElement[]) => {
+      const { bytes } = toWorldFile({ id: `w0000000-0000-4000-8000-0000000000b${n++}`, name: 'Three', kind: 'local', addedAt: '', extensions: { x_strand: mark } }, elements);
+      const st = (await openWorld(await openWorldFile(bytes))).strand();
+      return st && strandRows(st).map((r) => [r.slot, r.name, r.words]);
+    };
+    const all = [story, thaw, wrens, wren, ada];
+    expect(await rowsOf({ event: id(52), character: id(54), location: id(53) }, all)).toEqual([
+      ['event', 'The Ice Breaks', 'Event'],
+      ['character', 'Wren', 'Character · was involved'],
+      ['location', 'Kessel Ford', 'Location · Wren is here now, Wren founded it, The Ice Breaks takes place here'],
+    ]);
+    expect(await rowsOf({ narrative: id(51), character: id(54), location: id(53) }, all)).toEqual([
+      ['narrative', 'The Long Thaw', 'Narrative'],
+      ['character', 'Wren', 'Character · takes the lead'],
+      ['location', 'Kessel Ford', 'Location · Wren is here now, Wren founded it'],
+    ]);
+    // Chosen by a person, joined by nothing: it stands there all the same.
+    expect(await rowsOf({ narrative: id(51), character: ada.id, location: null }, all)).toEqual([
+      ['narrative', 'The Long Thaw', 'Narrative'],
+      ['character', ada.name, 'Character'],
+    ]);
+    expect(await rowsOf({ narrative: null, character: id(54), location: null }, all)).toEqual([['character', 'Wren', 'Character']]);
+    expect(await rowsOf({ character: null, location: id(53) }, all)).toEqual([['location', 'Kessel Ford', 'Location']]);
+    // Nothing it names is here, and a value that is no mark: no strand.
+    expect(await rowsOf({ character: id(99), location: null }, all)).toBeNull();
+    expect(await rowsOf({ character: 42 }, all)).toBeNull();
+    // The older strand of five keeps its rows and its words.
+    expect(await rowsOf({ narrative: id(51), event: id(52), location: id(53) }, all)).toEqual([
+      ['narrative', 'The Long Thaw', 'Story'],
+      ['event', 'The Ice Breaks', 'Happening'],
+      ['location', 'Kessel Ford', 'Where it happened'],
+      ['character', 'Wren', 'Hero'],
+      ['now', 'Kessel Ford', 'Where the hero is now, the same place'],
+    ]);
   });
 });
