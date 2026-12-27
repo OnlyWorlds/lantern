@@ -135,6 +135,24 @@ async function walk(engine, tag) {
   await p.waitForTimeout(300);
   await back(p);
   check(tag, (await hash(p)) === home, `deleted: Back never shows its page again (${await hash(p)})`);
+
+  // 6. An empty world: the types fill the screen like a page, so Back folds them up again, and from a type's list it leads to them.
+  const EMPTY = '0f0f0f0f-0000-4000-8000-00000000bac1';
+  await p.goto(`${BASE}/#/worlds`);
+  await p.locator('input[aria-label="A world file"]').setInputFiles({ name: 'empty.zip', mimeType: 'application/zip', buffer: Buffer.from(writeWorldFile([{ path: 'world.json', data: enc({ id: EMPTY, name: 'Nothing Yet' }) }], 'empty')) });
+  const start = p.getByRole('button', { name: 'Or choose a type to start with' });
+  await start.waitFor({ timeout: 30000 });
+  await start.tap();
+  await p.locator('.type-tile').first().waitFor();
+  await back(p);
+  check(tag, (await hash(p)) === `#/w/${EMPTY}` && (await start.isVisible()), `the types unfolded: Back folds them up (${await hash(p)})`);
+  if ((await hash(p)) === `#/w/${EMPTY}`) {
+    await start.tap();
+    await p.locator('.type-tile', { hasText: 'Locations' }).tap();
+    await p.waitForFunction(() => location.hash.endsWith('/t/location'));
+    await back(p);
+    check(tag, await p.locator('.type-tile', { hasText: 'Locations' }).isVisible(), 'and from a type\'s list to the types');
+  }
   await browser.close();
 }
 if (only !== 'webkit') await walk(chromium, 'chromium');
