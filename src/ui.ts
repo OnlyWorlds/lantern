@@ -7,9 +7,11 @@ import { isKnownOf } from './knownof';
 import { proposedWord } from './review';
 import { hiddenWord, markWords } from './hidden';
 import { StoreRefused } from './db';
+import { afterSheetStep, sheetClosed, sheetOpened } from './backstep';
 
 /** replace: the screen we leave (a form just submitted) drops out of Back's history. */
 export function go(hash: string, replace = false): void {
+  if (afterSheetStep(() => go(hash, replace))) return;
   if (location.hash === hash) window.dispatchEvent(new HashChangeEvent('hashchange'));
   else if (replace) location.replace(hash);
   else location.hash = hash;
@@ -99,11 +101,11 @@ export function toast(text: string, ms = 2600): void {
 }
 
 /**
- * A bottom sheet. Returns a close function; closes on the backdrop and on navigation. One at a
+ * A bottom sheet. Returns a close function; closes on the backdrop, on the phone's Back (src/backstep.ts) and on navigation. One at a
  * time: a second tap on what opened it opens nothing (stacked sheets wrote twice).
  */
 /**
- * `hold(true)` keeps a backdrop tap from closing the sheet while its work is in flight (Invite while
+ * `hold(true)` keeps a backdrop tap, and Back, from closing the sheet while its work is in flight (Invite while
  * keel makes the link: closed then, the link it made was shown to no one).
  */
 export function sheet(build: (close: () => void, hold: (on: boolean) => void) => Node[], label: string): () => void {
@@ -123,7 +125,9 @@ export function sheet(build: (close: () => void, hold: (on: boolean) => void) =>
   vv?.addEventListener('resize', fit);
   vv?.addEventListener('scroll', fit);
   const close = () => {
+    if (!back.isConnected) return;
     back.remove();
+    sheetClosed();
     window.removeEventListener('hashchange', close);
     vv?.removeEventListener('resize', fit);
     vv?.removeEventListener('scroll', fit);
@@ -135,6 +139,11 @@ export function sheet(build: (close: () => void, hold: (on: boolean) => void) =>
   window.addEventListener('hashchange', close);
   for (const n of build(close, (on) => (held = on))) panel.appendChild(n);
   document.body.appendChild(back);
+  sheetOpened(() => {
+    if (held) return false;
+    close();
+    return true;
+  });
   fit();
   const first = panel.querySelector<HTMLElement>('input, textarea');
   first?.focus();

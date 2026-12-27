@@ -29,7 +29,8 @@ import {
   typePlural,
   TYPES,
 } from '../schema';
-import { chipMark, elName, elRow, errorText, sheet, tabbar, toast, topbar, typeChip } from '../ui';
+import { stepBack } from '../backstep';
+import { chipMark, elName, elRow, errorText, go, sheet, tabbar, toast, topbar, typeChip } from '../ui';
 import { clearTonight, tonight, toggleTonight } from '../tonight';
 import { roomShown } from '../room';
 import { aidLead, aidLine, aidsShown, aidsWords, isReadingAid } from '../aids';
@@ -758,7 +759,7 @@ export function elementView(s: WorldSession, id: string, fill = false): View {
     back.addEventListener('click', (e) => {
       if (history.length > 1) {
         e.preventDefault();
-        history.back();
+        stepBack(() => go(`#/w/${s.id}`));
       }
     });
     if (!el) {
