@@ -224,6 +224,7 @@ async function walk(engine, deviceName, tag) {
   await shot('local-home');
   // An empty world's first Character (a type with no tile had no "New" anywhere).
   await page.getByRole('button', { name: 'Or choose a type to start with' }).tap();
+  await page.locator('.type-tile').first().waitFor(); // the types have an address of their own, so they come a moment after the tap
   const offered = await page.locator('.type-tile b').allInnerTexts();
   check(tag, offered.includes('Characters') && !offered.includes('Pins') && !offered.includes('Maps'), `an empty world offers ${offered.length} types, none of the map ones`);
   await page.locator('.type-tile', { hasText: 'Characters' }).tap();
