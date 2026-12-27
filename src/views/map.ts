@@ -8,7 +8,8 @@ import { h } from '../dom';
 import { icon } from '../icons';
 import { CLUSTER_ABOVE, mapPicture, maxZoomFor, pinsToLabel, placeLabels, zoneAt, zoneColor, zonePoints, zoneShape, type Place } from '../maps';
 import { typeColor, typeName } from '../schema';
-import { elName, typeChip } from '../ui';
+import { stepBack } from '../backstep';
+import { elName, go, typeChip } from '../ui';
 import { markWords } from '../hidden';
 import type { WorldSession } from '../world';
 import { notFound, type View } from './world';
@@ -103,7 +104,7 @@ export function mapView(s: WorldSession, place: Place): View {
   back.addEventListener('click', (e) => {
     if (history.length > 1) {
       e.preventDefault();
-      history.back();
+      stepBack(() => go(`#/w/${s.id}/e/${mapEl.id}`));
     }
   });
   const title = h('a', { class: 'map-title', href: `#/w/${s.id}/e/${mapEl.id}` }, elName(mapEl));

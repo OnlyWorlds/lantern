@@ -32,6 +32,7 @@ import { addressIn, afterSignInHash, openWantOf, setPendingOpen } from './opendo
 import { isType, setTypeWordsSource } from './schema';
 import { afterPress, pressHeld, watchPresses } from './press';
 import { sweepLostMints, watchLostMints } from './mints';
+import { watchBack } from './backstep';
 import { elName, errorText, go, letGoWithTheKeyboard, toast } from './ui';
 import { applySignInOutcome, isSignInCallback, NOT_KEPT_LINE, setSignInNotice, SIGNING_IN_HASH, startSignInCallback, takeSignedInLine, type SignInOutcome } from './signin';
 
@@ -233,6 +234,7 @@ async function route(): Promise<void> {
 
 window.addEventListener('hashchange', () => void route());
 letGoWithTheKeyboard();
+watchBack();
 // A page the browser kept and brought back (Back from onlyworlds.com) is drawn again, so a screen
 // left mid-tap with its buttons off, or signed out in memory, is never what shows (the sign-in gate's G3).
 window.addEventListener('pageshow', (e) => {
