@@ -409,7 +409,8 @@ export function noPinSheet(s: WorldSession): void {
 
 // ---------- home ----------
 
-export function homeView(s: WorldSession): View {
+/** `types`: `#/w/<id>?types`, every type unfolded. In an empty world that fills the screen as a page would, so Back leads out of it. */
+export function homeView(s: WorldSession, types = false): View {
   const head = h('div', { class: 'world-head' });
   const banner = h('div');
   const input = h('input', {
@@ -421,7 +422,7 @@ export function homeView(s: WorldSession): View {
     enterkeyhint: 'search',
   });
   const body = h('div', { class: 'stack' });
-  let showAll = false;
+  let showAll = types;
 
   const renderBody = () => {
     const q = input.value;
@@ -468,10 +469,7 @@ export function homeView(s: WorldSession): View {
         s.canWrite && s.status !== 'syncing'
           ? (() => {
               const b = h('button', { class: 'btn btn-quiet', type: 'button' }, 'Or choose a type to start with');
-              b.addEventListener('click', () => {
-                showAll = true;
-                renderBody();
-              });
+              b.addEventListener('click', () => go(`#/w/${s.id}?types`));
               return b;
             })()
           : '';

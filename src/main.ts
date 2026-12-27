@@ -144,7 +144,7 @@ async function route(): Promise<void> {
       void s.learnWhoIAm();
     }
     const sub = parts[2];
-    if (!sub) mount(homeView(s), s);
+    if (!sub) mount(homeView(s, query === 'types'), s);
     else if (sub === 't' && parts[3] && isType(parts[3])) mount(typeView(s, parts[3], query === 'unsorted'), s);
     else if (sub === 'e' && parts[3]) mount(elementView(s, parts[3], query === 'fill'), s);
     else if (sub === 'capture' && s.canWrite) mount(captureView(s, query === 'shared'), s);
