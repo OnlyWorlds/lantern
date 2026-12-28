@@ -8,7 +8,7 @@ import { typeLabel } from '../schema';
 import * as db from '../db';
 import { h } from '../dom';
 import { errorText, sheet, toast } from '../ui';
-import { INVITE_DAYS, NEW_CHARACTER, accessUrl, lastInviterName, makeInvite, playableCharacters, type InviteFor } from '../invite';
+import { INVITE_DAYS, NEW_CHARACTER, shareUrl, lastInviterName, makeInvite, playableCharacters, type InviteFor } from '../invite';
 
 const FOR_WORDS: Record<InviteFor, { title: string; line: string; as: string; needs: string }> = {
   contributor: { title: 'A contributor', line: 'Sees the whole world and adds to it.', as: 'a contributor', needs: 'They need a free account.' },
@@ -147,7 +147,7 @@ export function inviteSheet(worldId: string, worldName: string): void {
           h('div', { class: 'row-gap' }, ...buttons),
           qr,
           h('p', { class: 'dim', style: 'margin:0' }, 'Shown only now: Lantern does not keep it. You can make another at any time.'),
-          h('a', { class: 'dim', href: accessUrl(worldId), target: '_blank', rel: 'noopener' }, 'See or take back links on onlyworlds.com'),
+          h('a', { class: 'dim', href: shareUrl(worldId), target: '_blank', rel: 'noopener' }, 'See or take back links on onlyworlds.com'),
           h('div', { class: 'row-gap' }, done),
         );
         // Still held: the link is shown only now, so a stray tap on the backdrop never takes it away; Done closes.
