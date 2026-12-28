@@ -306,7 +306,8 @@ h2 {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding-top: 40px;
+  /* A small phone shows Explore whole without a scroll. */
+  padding-top: 16px;
 }
 
 .welcome-mark h1 {

@@ -35,7 +35,7 @@ async function walk(engine, deviceName, tag) {
   // 1. A bad link, against live keel
   await page.goto(BASE);
   await page.waitForSelector('[data-screen="welcome"]');
-  await page.locator('a', { hasText: 'I have a link' }).tap();
+  await page.locator('a', { hasText: 'I have an invite or a world link' }).tap();
   await page.waitForSelector('[data-screen="join"]');
   await page.locator('input[aria-label="Link"]').fill('https://www.onlyworlds.com/join#ow_j_notarealcode0000');
   expect4xx = true;
