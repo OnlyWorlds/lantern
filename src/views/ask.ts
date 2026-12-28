@@ -113,7 +113,7 @@ export function askView(s: WorldSession): View {
     answered.set(key, box);
     const btn = h('button', { class: 'btn', type: 'button' }, icon('spark', 18), 'Answer it in a sentence');
     const n = context.length;
-    const hint = h('p', { class: 'muted small', style: 'margin:0' }, `Sends ${n === handed.length ? 'these' : `the first`} ${n === 1 ? 'one' : n} to OnlyWorlds to be put into words. It answers from them only.${leftLine}`);
+    const hint = h('p', { class: 'muted small', style: 'margin:0' }, `Sends ${n === handed.length ? 'these' : `the first`} ${n === 1 ? 'one' : n} to an AI at OnlyWorlds to be put into words. It answers from them only.${leftLine}`);
     btn.addEventListener('click', async () => {
       btn.disabled = true;
       hint.textContent = 'Asking…';
@@ -121,7 +121,7 @@ export function askView(s: WorldSession): View {
         const a = await askInASentence(s.id, q, context);
         box.replaceChildren(
           h('p', { class: a.none ? 'empty' : 'answer', 'data-answer': a.none ? 'none' : 'sentence' }, a.none ? 'Your world does not say.' : a.answer),
-          h('p', { class: 'muted small', style: 'margin:0', 'data-paid': a.paidBy ?? '' }, `From the elements below.${paidLine(a.paidBy, a.remaining)}`),
+          h('p', { class: 'muted small', style: 'margin:0', 'data-paid': a.paidBy ?? '' }, `Written by an AI, from the elements below.${paidLine(a.paidBy, a.remaining)}`),
         );
       } catch (e) {
         // The own key refused: its page is the way on, and the button stays off (the same key is refused again).
@@ -148,7 +148,7 @@ export function askView(s: WorldSession): View {
           'p',
           { class: 'muted', style: 'margin:0' },
           aiReady()
-            ? 'Ask about anything in this world. Send it for an answer in a sentence, made only from what is written here.'
+            ? 'Ask about anything in this world. Send it, and an AI answers in a sentence, made only from what is written here.'
             : 'Ask about anything in this world. The answer comes from what is written here, on this phone, with or without signal.',
         ),
         whyNot(),

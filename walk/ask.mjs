@@ -72,7 +72,7 @@ async function walk(engine, deviceName, tag) {
   const btn = page.getByRole('button', { name: 'Answer it in a sentence' });
   await btn.waitFor({ timeout: 10000 });
   const hint = await page.locator('[data-sentence] p').innerText();
-  check(tag, /Sends these \w+ to OnlyWorlds/.test(hint), `the button says what it sends: ${JSON.stringify(hint)}`);
+  check(tag, /Sends these \w+ to an AI at OnlyWorlds/.test(hint), `the button says what it sends: ${JSON.stringify(hint)}`);
   check(tag, asked.length === 0, 'nothing is asked before the tap');
   await shot('before');
 
