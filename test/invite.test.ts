@@ -16,7 +16,7 @@ Object.assign(globalThis, {
 });
 
 const db = await import('../src/db');
-const { accessUrl, canInvite, makeInvite, lastInviterName, playableCharacters, SIGNUP_URL, CHARACTER_GONE, INVITE_CAP } = await import('../src/invite');
+const { shareUrl, canInvite, makeInvite, lastInviterName, playableCharacters, SIGNUP_URL, CHARACTER_GONE, INVITE_CAP } = await import('../src/invite');
 
 const MINE = '0aaa0000-0000-4000-8000-000000000001';
 const THEIRS = '0bbb0000-0000-4000-8000-000000000002';
@@ -83,8 +83,8 @@ describe('invite', () => {
   });
 
   it('the world page at Access, and the sign-up page, on the API host', () => {
-    expect(accessUrl('0e1f')).toBe('https://www.onlyworlds.com/account/worlds/0e1f/access');
-    expect(accessUrl('a/b')).toBe('https://www.onlyworlds.com/account/worlds/a%2Fb/access');
+    expect(shareUrl('0e1f')).toBe('https://www.onlyworlds.com/account/worlds/0e1f/share');
+    expect(shareUrl('a/b')).toBe('https://www.onlyworlds.com/account/worlds/a%2Fb/share');
     expect(SIGNUP_URL).toBe('https://www.onlyworlds.com/accounts/signup/');
   });
 

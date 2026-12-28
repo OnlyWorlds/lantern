@@ -2,7 +2,7 @@
  * The onlyworlds.com pages Lantern sends people to: making an
  * account, and a world's Access pane. Since keel 48c10d4 (Skeld, 2026-10-15) the owner also makes
  * an invite link here, through the SDK (4.24, `createWorldLink`): the link is shown once and never
- * kept; seeing and taking back links stays on the website's Access pane.
+ * kept; seeing and taking back links stays on the website's Share pane.
  */
 import { OwApiError, OwNetworkError, OwV2Client } from '@onlyworlds/sdk';
 import { API_BASE, LANTERN_CLIENT_NAME } from './world';
@@ -13,9 +13,9 @@ const SITE = new URL(API_BASE).origin;
 
 export const SIGNUP_URL = `${SITE}/accounts/signup/`;
 
-/** A world's page on onlyworlds.com, opened at Access: its own path, kept through the site's sign-in. */
-export function accessUrl(worldId: string): string {
-  return `${SITE}/account/worlds/${encodeURIComponent(worldId)}/access`;
+/** A world's page on onlyworlds.com, opened at Share (people and players, their waiting links): its own path, kept through the site's sign-in. */
+export function shareUrl(worldId: string): string {
+  return `${SITE}/account/worlds/${encodeURIComponent(worldId)}/share`;
 }
 
 /** Invite someone: an online world the account list says you own (keel makes links for the owner only). */
@@ -33,7 +33,7 @@ export type InviteFor = 'contributor' | 'player' | 'guest';
 /** A player link's Character: one of the world's, by its id, or a new one named for the player. */
 export const NEW_CHARACTER = 'new';
 
-export const INVITE_CAP = 'This world has as many open invites as it can hold, links not yet used included. Take some back on its page on onlyworlds.com, under Access, then make a new one.';
+export const INVITE_CAP = 'This world has as many open invites as it can hold, links not yet used included. Take some back on its page on onlyworlds.com, under Share, then make a new one.';
 
 export const CHARACTER_GONE ='That Character is not on OnlyWorlds yet, or no longer. Let the world sync, or pick another, then make the link.';
 
