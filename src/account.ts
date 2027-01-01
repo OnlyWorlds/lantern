@@ -382,7 +382,7 @@ export function takeNoPinMark(worldId: string): boolean {
   }
 }
 
-export const NO_PIN_YET ='Your account has no PIN yet. Set one on onlyworlds.com, in Account settings under World PIN, then try again.';
+export const NO_PIN_YET = 'Your account has no PIN yet. Choose four digits on onlyworlds.com, in Account settings under Account PIN, then try again.';
 
 /**
  * Once the member has set a PIN: a write key in place of the read one (#294's walk). The read key

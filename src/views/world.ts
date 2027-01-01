@@ -398,7 +398,7 @@ export function noPinSheet(s: WorldSession): void {
       h(
         'p',
         { class: 'dim', style: 'margin:0' },
-        `You are a ${s.rec.memberRole} in ${s.rec.name}. Changing it needs a PIN on your account, and yours has none yet. Set one on onlyworlds.com, in Account settings under World PIN, then come back here.`,
+        `You are a ${s.rec.memberRole} in ${s.rec.name}. Changing it needs a PIN on your account, and yours has none yet. Choose four digits on onlyworlds.com, in Account settings under Account PIN, then come back here.`,
       ),
       h('a', { class: 'btn', href: 'https://www.onlyworlds.com/account/settings#pin', target: '_blank', rel: 'noopener' }, 'Open Account settings'),
       err,
