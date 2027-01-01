@@ -926,6 +926,9 @@ body:has(main textarea:focus, main input:focus) .tabbar {
 .md h1 { font-size: 1.2rem; }
 .md h2 { font-size: 1.1rem; }
 .md ul, .md ol { padding-left: 22px; text-align: left; }
+/* What stands inside a list item: a list as close as the items are, any other block a little under the words above it. */
+.md li > ul, .md li > ol { margin: 0; }
+.md li > p, .md li > pre, .md li > blockquote, .md li > .atlas-md-table { margin-top: 6px; }
 .md blockquote { padding-left: 12px; border-left: 3px solid var(--lan-border); text-align: left; }
 .md code { font-family: ui-monospace, Consolas, monospace; font-size: 0.9em; background: var(--lan-surface); border-radius: 4px; padding: 1px 4px; }
 .md pre { white-space: pre; overflow-x: auto; background: var(--lan-surface); border-radius: 6px; padding: 8px 10px; text-align: left; }
