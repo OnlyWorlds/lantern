@@ -6,7 +6,7 @@
 import './guard.mjs';
 import { chromium, devices } from 'playwright';
 import { mkdirSync, readFileSync } from 'node:fs';
-import { readWorldFile } from '@onlyworlds/sdk';
+import { readWorldFile, writeWorldFile } from '@onlyworlds/sdk';
 
 const BASE = process.env.LANTERN_URL ?? 'http://localhost:5181';
 const OUT = 'walk/shots';
@@ -76,6 +76,29 @@ if (all.download) {
   check(same(got, source), `Include them: every record byte for byte (${got.length} of ${source.length})`);
 } else check(false, 'Include them hands a file over');
 await shot('after');
+
+// The same world with its list's name in small letters: no reader finds it there, so nothing goes out unasked.
+{
+  const files = readWorldFile(asked).files.map((f) => (f.path === 'records/RECORDS.json' ? { ...f, path: 'records/records.json' } : f));
+  const odd = writeWorldFile(files, 'abbey', { includePrivateRecords: true });
+  const own = await browser.newContext({ ...devices['Pixel 7'] });
+  const p = await own.newPage();
+  p.on('pageerror', (e) => errors.push(e.message));
+  await p.goto(`${BASE}/#/worlds`);
+  const input = p.locator('input[aria-label="A world file"]');
+  await input.waitFor({ state: 'attached', timeout: 15000 });
+  await input.setInputFiles({ name: 'odd.owworld', mimeType: 'application/zip', buffer: Buffer.from(odd) });
+  await p.waitForSelector('[data-screen="home"]', { timeout: 15000 });
+  await p.goto(`${BASE}/#/worlds`);
+  await p.waitForSelector('.local-group');
+  const out = p.waitForEvent('download', { timeout: 4000 }).then(() => true, () => false);
+  await p.getByRole('button', { name: 'Save a copy' }).tap();
+  check(!(await out), 'a list called records/records.json: no copy goes out unasked');
+  const sheet = p.getByRole('dialog', { name: 'Lantern cannot tell which records are private' });
+  check((await sheet.isVisible()) && (await sheet.innerText()).includes('is called records/records.json'), 'the question names the file as it is called');
+  await p.screenshot({ path: `${OUT}/records-odd.png` });
+  await own.close();
+}
 
 check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
 await browser.close();
