@@ -155,7 +155,7 @@ function aidsDoor(s: WorldSession): HTMLElement | '' {
     // The strand fourth (the strand profile's rule 2): its filled slots, in Atlas's words (src/strand.ts).
     ...(strand
       ? [
-          h('p', { class: 'section-label' }, "The world's strand"),
+          h('p', { class: 'section-label' }, 'How it began'),
           h(
             'div',
             { class: 'results', 'data-role': 'strand' },

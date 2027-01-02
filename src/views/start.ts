@@ -484,7 +484,9 @@ function privateRecordsSheet(
     const what =
       q.kind === 'private'
         ? `This world holds records ${q.producers.length === 1 ? 'a tool keeps' : 'tools keep'} private: ${list(q.producers.map((p) => `records/${p}`))}. A copy leaves them out unless you ask, so a tool's own notes stay with you when the world is shared.`
-        : "This world's records list (records/RECORDS.json) cannot be read, so Lantern cannot tell which records their tools keep private, and leaves nothing out by guess.";
+        : q.misnamed
+          ? `This world's records list is called ${q.misnamed}. It has to be called records/RECORDS.json: under another name, nothing says which records their tools keep private, and Lantern leaves nothing out by guess.`
+          : "This world's records list (records/RECORDS.json) cannot be read, so Lantern cannot tell which records their tools keep private, and leaves nothing out by guess.";
     return [
       h('h2', null, title),
       h('p', { class: 'dim', style: 'margin:0' }, what),

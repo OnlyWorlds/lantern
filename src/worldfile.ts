@@ -124,7 +124,17 @@ export function worldExtensionsOf(world: unknown): Record<string, unknown> {
 const RECORDS_MANIFEST = 'records/RECORDS.json';
 
 /** What Save a copy asks before it hands a file over (folder spec §4.5 rule 11, OW-8). */
-export type CopyQuestion = { kind: 'private'; producers: string[] } | { kind: 'unreadable' };
+export type CopyQuestion = { kind: 'private'; producers: string[] } | { kind: 'unreadable'; misnamed?: string };
+
+/**
+ * The records list under its name in another case, where none has the right one. The writer takes such a world for one
+ * with no list, and every private record would go along.
+ */
+function misnamedList(kept: db.RecordFile[]): string | undefined {
+  if (kept.some((f) => f.path === RECORDS_MANIFEST)) return undefined;
+  const wanted = foldName(RECORDS_MANIFEST);
+  return kept.find((f) => foldName(f.path) === wanted)?.path;
+}
 
 /** The producer a `records/<producer>/…` path belongs to, or null. */
 function producerOf(path: string): string | null {
@@ -145,6 +155,8 @@ export function worldCopy(
   kept: db.RecordFile[],
   includePrivateRecords = false,
 ): { bytes: Uint8Array | null; name: string; question?: CopyQuestion } {
+  const misnamed = includePrivateRecords ? undefined : misnamedList(kept);
+  if (misnamed) return { bytes: null, name: '', question: { kind: 'unreadable', misnamed } };
   try {
     const made = toWorldFile(rec, elements, kept, includePrivateRecords);
     if (includePrivateRecords) return made;

@@ -116,7 +116,7 @@ async function walk(engine, tag) {
     ['narrative', 'The Long Thaw', ' · Story'], ['event', 'The Ice Breaks', ' · Happening'], ['location', 'The harbour', ' · Where it happened'],
     ['character', 'Ada', ' · Hero'], ['now', 'The harbour', ' · Where the hero is now, the same place'],
   ]), `the strand fourth, after the Domains, its five slots in the story's order (${JSON.stringify(strandRows)})`);
-  check(tag, at('The coast') < doorText.indexOf("THE WORLD'S STRAND") || at('The coast') < doorText.toLowerCase().indexOf("the world's strand"), 'the strand comes after the Domains');
+  check(tag, at('The coast') < doorText.toLowerCase().indexOf('how it began'), 'the strand comes after the Domains');
   check(tag, !doorText.includes('Old rules') && !doorText.includes("kingdom"), 'the older Charter and the unmarked one are not at the door');
 
   // Out of every lore view by default.

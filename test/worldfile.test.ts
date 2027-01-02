@@ -68,6 +68,12 @@ describe('records/ through a copy (folder spec §4.5 rules 6, 6a and 11)', () =>
     const def = worldCopy(rec, [], recs);
     expect(def).toMatchObject({ bytes: null, question: { kind: 'unreadable' } });
     expect(recordsOf(worldCopy(rec, [], recs, true).bytes!).map((f) => f.path)).toEqual(['records/RECORDS.json', 'records/fold/spine.jsonl']);
+    // Under its name in another case the list is found by nobody, so it is asked about, never passed over.
+    for (const path of ['records/records.json', 'records/Records.JSON']) {
+      const odd = [{ ...recs[0]!, path, data: enc.encode('[{"producer":"fold","format":"x","version":"1","deltas":false,"private":true}]') }, recs[1]!];
+      expect(worldCopy(rec, [], odd)).toMatchObject({ bytes: null, question: { kind: 'unreadable', misnamed: path } });
+      expect(recordsOf(worldCopy(rec, [], odd, true).bytes!).map((f) => f.path)).toContain('records/fold/spine.jsonl');
+    }
     await db.removeWorld(id);
   });
 

@@ -152,7 +152,7 @@ async function walk(engine, deviceName, tag) {
   await page.waitForSelector('[data-screen="home"] .section-label');
   // The demo names a strand since December 2026, and a world's strand stands above everybody's home: it is no list of the player's.
   const labels = await page.locator('[data-screen="home"] .section-label').allInnerTexts();
-  const own = labels.filter((l) => !/^the world's strand$/i.test(l));
+  const own = labels.filter((l) => !/^how it began$/i.test(l));
   check(tag, /^newest$/i.test(own[0] ?? '') && labels.length - own.length <= 1, `a player's home leads with what is newest (${labels.join(', ')})`);
   check(tag, (await page.locator('.pill').innerText()) === 'Player', 'the head says Player');
   const intro = await page.locator('[data-screen="home"] p.dim').first().innerText();
